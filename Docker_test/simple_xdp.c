@@ -16,8 +16,6 @@ int xdp_pass_prog(struct xdp_md *ctx)
     if ((void *)(eth + 1) > data_end)
         return XDP_PASS;
     
-    bpf_printk("XDP program balh! Packet passed.\n");
-
     // Check for IPv4
     if (eth->h_proto != __constant_htons(ETH_P_IP))
         return XDP_PASS;
