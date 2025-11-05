@@ -5,6 +5,6 @@ ip link show eth0
 
 clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
 
-unmount -t debugfs none /sys/kernel/debug
+mount -t debugfs none /sys/kernel/debug
 
 cat /sys/kernel/debug/tracing/trace_pipe
