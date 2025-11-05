@@ -1,0 +1,24 @@
+FROM ubuntu:22.04
+
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    clang \
+    llvm \
+    libelf-dev \
+    libbpf-dev \
+    linux-libc-dev \
+    iproute2 \
+    iputils-ping \
+    && rm -rf /var/lib/apt/lists/*
+
+# Fix the asm headers symlink for BPF compilation
+RUN ln -s /usr/include/x86_64-linux-gnu/asm /usr/include/asm || \
+    ln -s /usr/include/aarch64-linux-gnu/asm /usr/include/asm
+
+WORKDIR /xdp
+
+COPY simple_xdp.c .
+
+RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
+
+CMD ["/bin/bash"]
