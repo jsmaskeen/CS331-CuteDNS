@@ -23,7 +23,11 @@ USER root
 
 COPY simple_xdp.c .
 COPY restart_xdp.sh .
+<<<<<<< HEAD
 COPY client.c .
+=======
+COPY listen.py .
+>>>>>>> b8c77d2d78df56c615114181aca6e516a9ca04b0
 
 RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
 RUN gcc -o client client.c -lbpf -lelf -lz

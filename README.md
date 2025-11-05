@@ -17,3 +17,10 @@ ip link set dev lo xdpgeneric obj simple_xdp.o sec xdp
 
 docker build -t xdp-test .
 docker run -it --privileged xdp-test
+
+for opening term
+docker exec -it 7c16a16fe6bc bash
+
+docker run --rm -it --privileged --network=host testing
+
+docker run --rm -it --privileged -p 1053:53/udp testing
