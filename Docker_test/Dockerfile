@@ -23,6 +23,7 @@ USER root
 
 COPY simple_xdp.c .
 COPY restart_xdp.sh .
+COPY listen.py .
 
 RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
 
