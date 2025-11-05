@@ -14,3 +14,5 @@ docker build -t testing .
 docker run -it --privileged --network=host  testing
 
 ip link set dev lo xdpgeneric obj simple_xdp.o sec xdp
+
+docker build -t xdp-test .

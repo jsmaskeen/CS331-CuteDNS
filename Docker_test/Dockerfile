@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y \
     iproute2 \
     iputils-ping \
     net-tools \
-    # dns-utils \
+    dnsutils \
     && rm -rf /var/lib/apt/lists/*
 
 # Fix the asm headers symlink for BPF compilation
@@ -19,10 +19,13 @@ RUN ln -s /usr/include/x86_64-linux-gnu/asm /usr/include/asm || \
 
 WORKDIR /xdp
 
+USER root
+
 COPY simple_xdp.c .
 COPY restart_xdp.sh .
 
 RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
-# RUN ip link set dev eth0 xdpgeneric obj simple_xdp.o sec xdp
 
-CMD ["/bin/bash"]
+CMD ["bash"]
+
+EXPOSE 53
