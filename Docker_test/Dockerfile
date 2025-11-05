@@ -23,8 +23,10 @@ USER root
 
 COPY simple_xdp.c .
 COPY restart_xdp.sh .
+COPY client.c .
 
 RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
+RUN gcc -o client client.c -lbpf -lelf -lz
 
 CMD ["bash"]
 

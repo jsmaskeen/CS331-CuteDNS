@@ -5,6 +5,14 @@
 #include <linux/udp.h>
 #include <linux/in.h>
 
+struct {
+    __uint(type, BPF_MAP_TYPE_XSKMAP);
+    __uint(max_entries, 64);
+    __type(key, __u32);
+    __type(value, __u32);
+} xsks_map SEC(".maps");
+
+
 SEC("xdp")
 int xdp_pass_prog(struct xdp_md *ctx)
 {
@@ -34,11 +42,11 @@ int xdp_pass_prog(struct xdp_md *ctx)
     if ((void *)(udp + 1) > data_end)
         return XDP_PASS;
 
+    __u32 index = ctx->rx_queue_index;
+
     // --- Check if source or destination port is 53 (DNS) ---
     if (udp->dest == __constant_htons(53) || udp->source == __constant_htons(53)) {
-        bpf_printk("DNS packet detected! src=%d dst=%d\n",
-                   __builtin_bswap16(udp->source),
-                   __builtin_bswap16(udp->dest));
+        return bpf_redirect_map(&xsks_map, index, XDP_PASS);
     }
 
     return XDP_PASS;
