@@ -1,0 +1,8 @@
+docker build -t xdp-native-pinger .
+
+docker run -d --rm -it --name=pinger-native \
+    --network=host \
+    --privileged \
+    --shm-size=1g \
+    -e IFACE=wlo1 \
+    xdp-native-pinger /bin/bash

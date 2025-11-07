@@ -1,30 +1,29 @@
 FROM ubuntu:22.04
 
+ENV DEBIAN_FRONTEND=noninteractive
+
 RUN apt-get update && apt-get install -y \
     build-essential \
     clang \
     llvm \
     libelf-dev \
-    libbpf-dev \
-    linux-libc-dev \
+    pkg-config \
     iproute2 \
-    iputils-ping \
     net-tools \
-    dnsutils \
+    tcpdump \
+    iputils-ping \
+    linux-headers-generic \
+    libc6-dev-i386\
+    m4\
+    git\
+    libpcap-dev\
     && rm -rf /var/lib/apt/lists/*
 
-# Fix the asm headers symlink for BPF compilation
-RUN ln -s /usr/include/x86_64-linux-gnu/asm /usr/include/asm || \
-    ln -s /usr/include/aarch64-linux-gnu/asm /usr/include/asm
+COPY . /src
 
-WORKDIR /xdp
+WORKDIR /src
 
-COPY simple_xdp.c .
-COPY restart_xdp.sh .
+RUN ./configure
+RUN make
 
-RUN clang -O2 -g -target bpf -c simple_xdp.c -o simple_xdp.o
-# RUN ip link set dev eth0 xdpgeneric obj simple_xdp.o sec xdp
-
-CMD ["/bin/bash"]
-
-EXPOSE 53
+ENV IFACE=eth0
