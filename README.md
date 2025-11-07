@@ -12,7 +12,7 @@
 2. Run:
 
 ```sh
-docker run --rm -it --name=plswork \
+docker run --rm -it --name=plswork  -p 53:53/udp\
   --privileged \
   --ulimit memlock=-1 \
   cutedns /bin/bash
@@ -35,6 +35,12 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 8. Sanity check. While Step 5 runs, launch a new docker terminal, `docker exec -it plswork /bin/bash`, and write `xdp-loader status`.
 
 9. See that xdp mode is native! (means zero copy works)
+
+
+---
+???
+ufw allow proto udp from any to any
+ufw allow out proto udp from any to any
 
 ---
 !old
