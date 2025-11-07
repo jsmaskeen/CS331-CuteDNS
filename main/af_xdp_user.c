@@ -363,7 +363,6 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	/* This block now processes IPv4 ICMP ECHO requests */
 	if (true) {
 		printf("WOWOOWOWOW\n");
-		return false;
 		int ret;
 		uint32_t tx_idx = 0;
 		uint8_t tmp_mac[ETH_ALEN];
