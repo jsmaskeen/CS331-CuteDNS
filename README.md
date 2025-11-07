@@ -1,3 +1,45 @@
+# DNS Resolver using AF-XDP
+
+
+## How to run ?
+
+1. Build:
+
+```sh
+    docker build -t cutedns .
+```
+
+2. Run:
+
+```sh
+docker run --rm -it --name=plswork \
+  --privileged \
+  --ulimit memlock=-1 \
+  cutedns /bin/bash
+```
+
+3. In a new terminal on host, get the IP of the container:
+
+```sh
+docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
+```
+
+4. Run `ping ipaddr -c 10` (outside docker)
+
+5. In docker bash, run, `./af_xdp_user -d eth0`
+
+6. `ping ipaddr -c 10` (outside docker)
+
+7. Compare!
+
+8. Sanity check. While Step 5 runs, launch a new docker terminal, `docker exec -it plswork /bin/bash`, and write `xdp-loader status`.
+
+9. See that xdp mode is native! (means zero copy works)
+
+---
+!old
+
+
 attatch: ip link set dev eth0 xdpgeneric obj simple_xdp.o sec xdp
 detach: ip link set dev eth0 xdpgeneric off
 

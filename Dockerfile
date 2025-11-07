@@ -24,6 +24,14 @@ COPY . /src
 WORKDIR /src
 
 RUN ./configure
+RUN make clean
 RUN make
 
-ENV IFACE=eth0
+WORKDIR /src/lib/xdp-tools
+
+RUN ./configure
+RUN make
+RUN make install
+
+WORKDIR /src/main
+# CMD ["./af_xdp_user", "-d", "eth0"]
