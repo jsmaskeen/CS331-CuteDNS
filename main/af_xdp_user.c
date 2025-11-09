@@ -636,7 +636,7 @@ static bool craft_response_with_ip(uint8_t *pkt, const char *resolved_ip, uint32
 }
 
 /* Function to craft DNS error response */
-static bool craft_error_response(uint8_t *pkt, uint32_t *new_len) {
+static bool craft_error_response(uint8_t *pkt, uint32_t *new_len, uint16_t rcode) {
 	/* Extract DNS header */
 	struct ethhdr *eth = (struct ethhdr *) pkt;
 	struct iphdr *ip = (struct iphdr *) (eth + 1);
@@ -660,7 +660,7 @@ static bool craft_error_response(uint8_t *pkt, uint32_t *new_len) {
 	udp->dest = tmp_port;
 	
 	/* Modify DNS header to make it an error response */
-	dns->flags = htons(0x8183); /* Response, Recursion Available, Name Error (NXDOMAIN) */
+	dns->flags = htons(0x8180|rcode); /* 0x8180 = Response + Recursion Available. We add the rcode. */
 	dns->ancount = htons(0);    /* 0 Answers */
 	dns->nscount = htons(0);    /* 0 Authority RRs */
 	dns->arcount = htons(0);    /* 0 Additional RRs */
@@ -782,52 +782,15 @@ static void *dns_worker_thread(void *arg) {
 		uint16_t tx_id = rand() & 0xFFFF;
 		char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
 		
-		if (resolved_ip) {
-			printf("Resolved %s to %s\n", item->domain_name, resolved_ip);
+		uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
+		uint32_t new_len;
+		
+		if (resolved_ip == nxdomain_signal) {
+			/* (NXDOMAIN) */
+			/* The resolver confirmed the domain does not exist. */
+			printf("Failed to resolve %s (NXDOMAIN), sending error response\n", item->domain_name);
 			
-			/* Get the original packet from umem buffer */
-			uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
-			
-			/* Create response packet directly in the original buffer */
-			uint32_t new_len;
-			if (craft_response_with_ip(original_pkt, resolved_ip, &new_len)) {
-				/* Send response using the modified original packet */
-				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
-					printf("Successfully queued DNS response for %s\n", item->domain_name);
-					/* Process any completed transmissions */
-					complete_tx(item->xsk);
-				} else {
-					printf("Failed to send DNS response for %s\n", item->domain_name);
-					xsk_free_umem_frame(item->xsk, item->addr);
-				}
-			} else {
-				printf("Failed to create response packet for %s, sending error response\n", item->domain_name);
-				
-				/* If we can't create a successful response, send an error response */
-				uint32_t error_len;
-				if (craft_error_response(original_pkt, &error_len)) {
-					if (send_dns_response(item->xsk, item->addr, error_len) == 0) {
-						printf("Successfully sent DNS error response for %s\n", item->domain_name);
-						complete_tx(item->xsk);
-					} else {
-						printf("Failed to send DNS error response for %s\n", item->domain_name);
-						xsk_free_umem_frame(item->xsk, item->addr);
-					}
-				} else {
-					printf("Failed to create DNS error response for %s\n", item->domain_name);
-					xsk_free_umem_frame(item->xsk, item->addr);
-				}
-			}
-			
-			free(resolved_ip);
-		} else {
-			printf("Failed to resolve %s, sending error response\n", item->domain_name);
-			
-			/* Send DNS error response */
-			uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
-			uint32_t new_len;
-			
-			if (craft_error_response(original_pkt, &new_len)) {
+			if (craft_error_response(original_pkt, &new_len, 3)) { // RCODE 3 = NXDOMAIN
 				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
 					printf("Successfully sent DNS error response for %s\n", item->domain_name);
 					complete_tx(item->xsk);
@@ -837,6 +800,51 @@ static void *dns_worker_thread(void *arg) {
 				}
 			} else {
 				printf("Failed to create DNS error response for %s\n", item->domain_name);
+				xsk_free_umem_frame(item->xsk, item->addr);
+			}
+
+		} else if (resolved_ip != NULL) {
+			printf("Resolved %s to %s\n", item->domain_name, resolved_ip);
+			
+			if (craft_response_with_ip(original_pkt, resolved_ip, &new_len)) {
+				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
+					printf("Successfully queued DNS response for %s\n", item->domain_name);
+					complete_tx(item->xsk);
+				} else {
+					printf("Failed to send DNS response for %s\n", item->domain_name);
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			} else {
+				printf("Failed to create success response packet for %s, sending SERVFAIL\n", item->domain_name);
+				uint32_t error_len;
+				if (craft_error_response(original_pkt, &error_len, 2)) { // RCODE 2 = SERVFAIL
+					if (send_dns_response(item->xsk, item->addr, error_len) == 0) {
+						complete_tx(item->xsk);
+					} else {
+						xsk_free_umem_frame(item->xsk, item->addr);
+					}
+				} else {
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			}
+			
+			free(resolved_ip); // This is a real, malloc'd IP string
+
+		} else {
+			/* (NULL) */
+			/* The resolver timed out or failed. This is our fault (SERVFAIL). */
+			printf("Failed to resolve %s (timeout/SERVFAIL), sending error response\n", item->domain_name);
+			
+			if (craft_error_response(original_pkt, &new_len, 2)) { // RCODE 2 = SERVFAIL
+				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
+					printf("Successfully sent DNS SERVFAIL response for %s\n", item->domain_name);
+					complete_tx(item->xsk);
+				} else {
+					printf("Failed to send DNS SERVFAIL response for %s\n", item->domain_name);
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			} else {
+				printf("Failed to create DNS SERVFAIL response for %s\n", item->domain_name);
 				xsk_free_umem_frame(item->xsk, item->addr);
 			}
 		}
