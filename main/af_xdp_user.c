@@ -328,75 +328,13 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
 		   ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
 
-	/* Parse DNS questions and perform iterative resolution */
-	uint8_t *dns_data = (uint8_t *)((void *)dns + sizeof(struct dnshdr));
-	uint8_t *end_of_packet = pkt + len;
-	int questions = ntohs(dns->qdcount);
-
-	/* Skip over questions to find where we can add answers */
-	uint8_t *question_ptr = dns_data;
-	for (int q = 0; q < questions && question_ptr < end_of_packet; q++) {
-		/* Skip domain name (labels) */
-		while (question_ptr < end_of_packet && *question_ptr != 0) {
-			if ((*question_ptr & 0xC0) == 0xC0) {
-				/* Compressed name - skip 2 bytes */
-				question_ptr += 2;
-				break;
-			} else {
-				/* Regular label - skip length + data */
-				question_ptr += *question_ptr + 1;
-			}
-		}
-		if (question_ptr < end_of_packet && *question_ptr == 0)
-			question_ptr++; /* Skip null terminator */
-		question_ptr += 4; /* Skip QTYPE and QCLASS */
-	}
-
-	/* Simple iterative resolution - add a hardcoded A record response */
+	/* Create DNS response packet with dummy answer */
+	
+	/* Only respond to DNS queries (not responses) */
 	if (ntohs(dns->flags) & 0x8000) {
 		/* This is already a response, don't process */
 		return false;
 	}
-
-	/* Create DNS response */
-	dns->flags = htons(0x8180); /* Standard response, no error */
-	dns->ancount = htons(1); /* One answer */
-
-	/* Add answer record at question_ptr */
-	if (question_ptr + 16 > end_of_packet) {
-		/* Not enough space for answer */
-		return false;
-	}
-
-	/* Answer: compressed name pointer back to question */
-	*question_ptr++ = 0xC0;
-	*question_ptr++ = 0x0C; /* Points to offset 12 (start of questions) */
-
-	/* TYPE A */
-	*((uint16_t *)question_ptr) = htons(1);
-	question_ptr += 2;
-
-	/* CLASS IN */
-	*((uint16_t *)question_ptr) = htons(1);
-	question_ptr += 2;
-
-	/* TTL (300 seconds) */
-	*((uint32_t *)question_ptr) = htonl(300);
-	question_ptr += 4;
-
-	/* RDLENGTH (4 bytes for IPv4) */
-	*((uint16_t *)question_ptr) = htons(4);
-	question_ptr += 2;
-
-	/* RDATA - IP address (example: 93.184.216.34 for example.com) */
-	*((uint32_t *)question_ptr) = inet_addr("93.184.216.34");
-	question_ptr += 4;
-
-	/* Update packet length */
-	len = question_ptr - pkt;
-
-	/* Update UDP length */
-	udp->len = htons(len - sizeof(*eth) - sizeof(*ip));
 
 	/* Swap MAC addresses */
 	memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
@@ -408,69 +346,102 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	ip->saddr = ip->daddr;
 	ip->daddr = tmp_ip;
 
-	/* Recalculate UDP checksum (set to 0 for simplicity) */
-	udp->check = 0;
+	/* Swap UDP ports */
+	uint16_t tmp_port = udp->source;
+	udp->source = udp->dest;
+	udp->dest = tmp_port;
 
+	/* Modify DNS header to make it a response */
+	dns->flags = htons(0x8180); /* Response, Recursion Available, No Error */
+	dns->ancount = htons(1);    /* 1 Answer */
+	dns->nscount = htons(0);    /* 0 Authority RRs */
+	dns->arcount = htons(0);    /* 0 Additional RRs */
+
+	/* Calculate where the answer section should start */
+	/* Skip the question section - we need to parse the original question */
+	uint8_t *question_ptr = (uint8_t *)(dns + 1);
+	
+	/* Skip the domain name in the question (ends with null byte) */
+	while (*question_ptr != 0) {
+		if ((*question_ptr & 0xC0) == 0xC0) {
+			/* Compressed name - skip 2 bytes */
+			question_ptr += 2;
+			break;
+		} else {
+			/* Regular label - skip length + label */
+			question_ptr += *question_ptr + 1;
+		}
+	}
+	if (*question_ptr == 0) question_ptr++; /* Skip final null byte */
+	
+	/* Skip QTYPE (2 bytes) and QCLASS (2 bytes) */
+	question_ptr += 4;
+	
+	/* Now question_ptr points to where we should add the answer */
+	uint8_t *answer_ptr = question_ptr;
+	
+	/* Add DNS Answer Record */
+	/* Name compression pointer back to the question name */
+	*answer_ptr++ = 0xC0;  /* Compression flag */
+	*answer_ptr++ = 0x0C;  /* Offset to question name (after DNS header) */
+	
+	/* TYPE: A record (IPv4 address) */
+	*answer_ptr++ = 0x00;
+	*answer_ptr++ = 0x01;
+	
+	/* CLASS: IN (Internet) */
+	*answer_ptr++ = 0x00;
+	*answer_ptr++ = 0x01;
+	
+	/* TTL: 300 seconds */
+	*answer_ptr++ = 0x00;
+	*answer_ptr++ = 0x00;
+	*answer_ptr++ = 0x01;
+	*answer_ptr++ = 0x2C;
+	
+	/* RDLENGTH: 4 bytes (IPv4 address) */
+	*answer_ptr++ = 0x00;
+	*answer_ptr++ = 0x04;
+	
+	/* RDATA: Dummy IP address (192.168.1.100) */
+	*answer_ptr++ = 192;
+	*answer_ptr++ = 168;
+	*answer_ptr++ = 1;
+	*answer_ptr++ = 100;
+	
+	/* Calculate new packet length */
+	uint32_t new_len = (answer_ptr - pkt);
+	
+	/* Update UDP length */
+	udp->len = htons(new_len - sizeof(*eth) - sizeof(*ip));
+	
+	/* Update IP total length */
+	ip->tot_len = htons(new_len - sizeof(*eth));
+	
 	/* Recalculate IP checksum */
 	ip->check = 0;
 	ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+	
+	/* Recalculate UDP checksum (set to 0 for simplicity) */
+	udp->check = 0;
 
-	/* Send response */
+	printf("Created DNS response with dummy answer (192.168.1.100)\n");
+
+	/* Reserve slot in TX ring and send packet */
 	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
 	if (ret != 1) {
+		/* No more transmit slots, drop the packet */
 		return false;
 	}
 
 	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
-	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
+	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = new_len;
 	xsk_ring_prod__submit(&xsk->tx, 1);
 	xsk->outstanding_tx++;
 
-	xsk->stats.tx_bytes += len;
+	xsk->stats.tx_bytes += new_len;
 	xsk->stats.tx_packets++;
 	return true;
-	
-	/* Validate for IPv4 ICMP ECHO */
-	// if (ntohs(eth->h_proto) != ETH_P_IP ||
-	// 	len < (sizeof(*eth) + sizeof(*ip) + sizeof(*icmp)) ||
-	// 	ip->protocol != IPPROTO_ICMP ||
-	// 	icmp->type != ICMP_ECHO)
-	// 	return false;
-
-	// /* Swap MAC addresses */
-	// memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
-	// memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
-	// memcpy(eth->h_source, tmp_mac, ETH_ALEN);
-
-	// /* Swap IP addresses */
-	// tmp_ip = ip->saddr;
-	// ip->saddr = ip->daddr;
-	// ip->daddr = tmp_ip;
-
-	// icmp->type = ICMP_ECHOREPLY;
-
-	// csum_replace2(&icmp->checksum,
-	// 			htons(ICMP_ECHO << 8),
-	// 			htons(ICMP_ECHOREPLY << 8));
-					
-	// ip->check = 0;
-	// ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
-
-	// /* Reserve slot in TX ring and send packet */
-	// ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
-	// if (ret != 1) {
-	// 	/* No more transmit slots, drop the packet */
-	// 	return false;
-	// }
-
-	// xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
-	// xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
-	// xsk_ring_prod__submit(&xsk->tx, 1);
-	// xsk->outstanding_tx++;
-
-	// xsk->stats.tx_bytes += len;
-	// xsk->stats.tx_packets++;
-	// return true;
 }
 
 static void handle_receive_packets(struct xsk_socket_info *xsk)

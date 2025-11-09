@@ -28,7 +28,7 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 
 4. Run `ping ipaddr -c 10` (outside docker)
 
-5. In docker bash, run, `./af_xdp_user -d eth0`
+5. In docker bash, run, `./af_xdp_user -d eth0 --filename ./af_xdp_kern.o`
 
 6. `ping ipaddr -c 10` (outside docker)
 

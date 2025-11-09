@@ -17,7 +17,6 @@ struct {
 SEC("xdp")
 int xdp_pass_prog(struct xdp_md *ctx)
 {
-    bpf_printk("HERE\n");
     void *data_end = (void *)(long)ctx->data_end;
     void *data     = (void *)(long)ctx->data;
 
