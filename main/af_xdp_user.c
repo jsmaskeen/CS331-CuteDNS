@@ -73,6 +73,56 @@ struct xsk_socket_info {
 	struct stats_record prev_stats;
 };
 
+struct dnshdr {
+	uint16_t id;
+	uint16_t flags;
+	uint16_t qdcount;
+	uint16_t ancount;
+	uint16_t nscount;
+	uint16_t arcount;
+} __attribute__((packed));
+
+/* Function to extract domain name from DNS question section */
+static int extract_domain_name(uint8_t *dns_payload, char *domain_name, int max_len) {
+	uint8_t *ptr = dns_payload;
+	int pos = 0;
+	int jumped = 0;
+	int original_pos = 0;
+	
+	while (*ptr != 0) {
+		if ((*ptr & 0xC0) == 0xC0) {
+			/* Compression pointer */
+			if (!jumped) {
+				original_pos = ptr - dns_payload + 2;
+			}
+			jumped = 1;
+			ptr = dns_payload + (ntohs(*(uint16_t*)ptr) & 0x3FFF);
+		} else {
+			/* Regular label */
+			int label_len = *ptr++;
+			if (pos + label_len + 1 >= max_len) {
+				return -1; /* Buffer too small */
+			}
+			
+			if (pos > 0) {
+				domain_name[pos++] = '.';
+			}
+			
+			for (int i = 0; i < label_len; i++) {
+				domain_name[pos++] = *ptr++;
+			}
+		}
+	}
+	
+	domain_name[pos] = '\0';
+	
+	if (jumped) {
+		return original_pos;
+	} else {
+		return ptr - dns_payload + 1; /* +1 for the null terminator */
+	}
+}
+
 static inline __u32 xsk_ring_prod__free(struct xsk_ring_prod *r)
 {
 	r->cached_cons = *r->consumer + r->size;
@@ -289,52 +339,35 @@ static inline unsigned short ip_csum(unsigned short *buf, int nwords)
     return (unsigned short)(~sum);
 }
 
-static bool process_packet(struct xsk_socket_info *xsk,
-			   uint64_t addr, uint32_t len)
-{
-	uint8_t *pkt = xsk_umem__get_data(xsk->umem->buffer, addr);
-
-	/* This block now processes IPv4 ICMP ECHO requests */
-	printf("WOWOWOWO\n");
-	int ret;
-	uint32_t tx_idx = 0;
-	uint8_t tmp_mac[ETH_ALEN];
-	__be32 tmp_ip; /* Use __be32 for IPv4 addresses */
+bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *new_len) {
+	/* Extract DNS header */
 	struct ethhdr *eth = (struct ethhdr *) pkt;
 	struct iphdr *ip = (struct iphdr *) (eth + 1); /* Renamed to 'ip' */
     struct udphdr *udp = (void *)ip + (ip->ihl * 4);
-
-	struct dnshdr {
-		uint16_t id;
-		uint16_t flags;
-		uint16_t qdcount;
-		uint16_t ancount;
-		uint16_t nscount;
-		uint16_t arcount;
-	} __attribute__((packed));
-
-	printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
-
-	/* Check if this is a UDP packet on port 53 (DNS) */
-	if (ntohs(eth->h_proto) != ETH_P_IP ||
-		len < (sizeof(*eth) + sizeof(*ip) + sizeof(*udp) + sizeof(struct dnshdr)) ||
-		ip->protocol != IPPROTO_UDP ||
-		(udp->dest != __constant_htons(53) && udp->source != __constant_htons(53)))
-		return false;
-
-	/* Extract DNS header */
 	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
 
 	printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
 		   ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
 
-	/* Create DNS response packet with dummy answer */
-	
 	/* Only respond to DNS queries (not responses) */
 	if (ntohs(dns->flags) & 0x8000) {
 		/* This is already a response, don't process */
 		return false;
 	}
+
+	/* Extract and log the domain name from the question section */
+	char domain_name[256];
+	uint8_t *dns_payload = (uint8_t *)(dns + 1);
+	int name_len = extract_domain_name(dns_payload, domain_name, sizeof(domain_name));
+	
+	if (name_len > 0) {
+		printf("DNS Query for domain: %s\n", domain_name);
+	} else {
+		printf("Failed to extract domain name\n");
+		return false;
+	}
+
+	/* Create DNS response packet with dummy answer */
 
 	/* Swap MAC addresses */
 	memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
@@ -342,9 +375,9 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	memcpy(eth->h_source, tmp_mac, ETH_ALEN);
 
 	/* Swap IP addresses */
-	tmp_ip = ip->saddr;
+	*tmp_ip = ip->saddr;
 	ip->saddr = ip->daddr;
-	ip->daddr = tmp_ip;
+	ip->daddr = *tmp_ip;
 
 	/* Swap UDP ports */
 	uint16_t tmp_port = udp->source;
@@ -410,13 +443,13 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	*answer_ptr++ = 100;
 	
 	/* Calculate new packet length */
-	uint32_t new_len = (answer_ptr - pkt);
+	*new_len = (answer_ptr - pkt);
 	
 	/* Update UDP length */
-	udp->len = htons(new_len - sizeof(*eth) - sizeof(*ip));
+	udp->len = htons(*new_len - sizeof(*eth) - sizeof(*ip));
 	
 	/* Update IP total length */
-	ip->tot_len = htons(new_len - sizeof(*eth));
+	ip->tot_len = htons(*new_len - sizeof(*eth));
 	
 	/* Recalculate IP checksum */
 	ip->check = 0;
@@ -424,13 +457,44 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	
 	/* Recalculate UDP checksum (set to 0 for simplicity) */
 	udp->check = 0;
+	return true;
+}
 
-	printf("Created DNS response with dummy answer (192.168.1.100)\n");
+static bool process_packet(struct xsk_socket_info *xsk,
+			   uint64_t addr, uint32_t len)
+{
+	uint8_t *pkt = xsk_umem__get_data(xsk->umem->buffer, addr);
+
+	/* This block now processes IPv4 ICMP ECHO requests */
+	printf("WOWOWOWO\n");
+	int ret;
+	uint32_t tx_idx = 0;
+	uint8_t tmp_mac[ETH_ALEN];
+	__be32 tmp_ip; /* Use __be32 for IPv4 addresses */
+	struct ethhdr *eth = (struct ethhdr *) pkt;
+	struct iphdr *ip = (struct iphdr *) (eth + 1); /* Renamed to 'ip' */
+    struct udphdr *udp = (void *)ip + (ip->ihl * 4);
+
+	printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
+
+	/* Check if this is a UDP packet on port 53 (DNS) */
+	if (ntohs(eth->h_proto) != ETH_P_IP ||
+		len < (sizeof(*eth) + sizeof(*ip) + sizeof(*udp) + sizeof(struct dnshdr)) ||
+		ip->protocol != IPPROTO_UDP ||
+		(udp->dest != __constant_htons(53) && udp->source != __constant_htons(53)))
+		return false;
+
 
 	/* Reserve slot in TX ring and send packet */
 	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
 	if (ret != 1) {
 		/* No more transmit slots, drop the packet */
+		return false;
+	}
+	
+	uint32_t new_len;
+
+	if (!craft_response(pkt, tmp_mac, &tmp_ip, &new_len)) {
 		return false;
 	}
 
