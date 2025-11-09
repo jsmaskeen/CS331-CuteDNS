@@ -45,6 +45,43 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 ufw allow proto udp from any to any
 ufw allow out proto udp from any to any
 
+dnsperf -s 172.17.0.2 -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v
+
+read what these mean at: https://github.com/DNSPerf/dnsperf
+
+no xdp:
+Statistics:
+
+  Queries sent:         174
+  Queries completed:    159 (91.38%)
+  Queries lost:         15 (8.62%)
+
+  Response codes:       NOERROR 119 (74.84%), SERVFAIL 3 (1.89%), NXDOMAIN 37 (23.27%)
+  Average packet size:  request 32, response 44
+  Run time (s):         61.609793
+  Queries per second:   2.580759
+
+  Average Latency (s):  2.571676 (min 0.263469, max 14.740636)
+  Latency StdDev (s):   3.079378
+
+with xdp:
+Statistics:
+
+  Queries sent:         188
+  Queries completed:    172 (91.49%)
+  Queries lost:         16 (8.51%)
+
+  Response codes:       NOERROR 131 (76.16%), SERVFAIL 4 (2.33%), NXDOMAIN 37 (21.51%)
+  Average packet size:  request 32, response 45
+  Run time (s):         70.811705
+  Queries per second:   2.428977
+
+  Average Latency (s):  2.183755 (min 0.262075, max 14.362887)
+  Latency StdDev (s):   1.771998
+
+
+
+
 ---
 !old
 
