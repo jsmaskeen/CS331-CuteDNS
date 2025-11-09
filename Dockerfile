@@ -33,6 +33,10 @@ RUN ./configure
 RUN make
 RUN make install
 
+RUN ufw allow proto udp from any to any
+RUN ufw allow out proto udp from any to any
+
+
 WORKDIR /src/main
 CMD ["./af_xdp_user", "-d", "eth0"]
 
