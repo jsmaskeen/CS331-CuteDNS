@@ -34,4 +34,6 @@ RUN make
 RUN make install
 
 WORKDIR /src/main
-# CMD ["./af_xdp_user", "-d", "eth0"]
+CMD ["./af_xdp_user", "-d", "eth0"]
+
+EXPOSE 53

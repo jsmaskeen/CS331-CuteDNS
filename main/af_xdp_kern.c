@@ -1,51 +1,54 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include <linux/if_ether.h>
 #include <linux/ip.h>
+#include <linux/udp.h>
 #include <linux/in.h>
 
 struct {
     __uint(type, BPF_MAP_TYPE_XSKMAP);
+    __uint(max_entries, 64);
     __type(key, __u32);
     __type(value, __u32);
-    __uint(max_entries, 64);
 } xsks_map SEC(".maps");
 
+
 SEC("xdp")
-int xdp_sock_prog(struct xdp_md *ctx)
+int xdp_pass_prog(struct xdp_md *ctx)
 {
     void *data_end = (void *)(long)ctx->data_end;
-    void *data = (void *)(long)ctx->data;
-    int index = ctx->rx_queue_index;
+    void *data     = (void *)(long)ctx->data;
 
+    // --- Ethernet header ---
     struct ethhdr *eth = data;
-    struct iphdr *ip;
-
-    // Bounds check: make sure Ethernet header is within packet
     if ((void *)(eth + 1) > data_end)
         return XDP_PASS;
-
-    // Only handle IPv4 packets
+    
+    // Check for IPv4
     if (eth->h_proto != __constant_htons(ETH_P_IP))
         return XDP_PASS;
 
-    // Move to IP header
-    ip = (void *)(eth + 1);
+    // --- IP header ---
+    struct iphdr *ip = (void *)(eth + 1);
     if ((void *)(ip + 1) > data_end)
         return XDP_PASS;
 
-    // Check if it's ICMP (protocol 1)
-    if (ip->protocol != IPPROTO_ICMP)
+    // Check for UDP
+    if (ip->protocol != IPPROTO_UDP)
         return XDP_PASS;
 
-    // If we have an AF_XDP socket bound to this queue, redirect ICMP
-	bpf_printk("GOT ICMP PKTn\n");
-    if (bpf_map_lookup_elem(&xsks_map, &index))
-        return bpf_redirect_map(&xsks_map, index, 0);
+    // --- UDP header ---
+    struct udphdr *udp = (void *)ip + (ip->ihl * 4);
+    if ((void *)(udp + 1) > data_end)
+        return XDP_PASS;
 
-    // If no socket bound, let it pass
+    __u32 index = ctx->rx_queue_index;
+
+    // --- Check if source or destination port is 53 (DNS) ---
+    if (udp->dest == __constant_htons(53) || udp->source == __constant_htons(53)) {
+        return bpf_redirect_map(&xsks_map, index, 0);
+    }
+
     return XDP_PASS;
 }
 

@@ -18,6 +18,8 @@ docker run --rm -it --name=plswork  -p 53:53/udp\
   cutedns /bin/bash
 ```
 
+docker run --rm -it --name=dns  -p 3000:53/udp --privileged --ulimit memlock=-1 xdp /bin/bash
+
 3. In a new terminal on host, get the IP of the container:
 
 ```sh
