@@ -35,12 +35,43 @@
 #define FRAME_SIZE         XSK_UMEM__DEFAULT_FRAME_SIZE
 #define RX_BATCH_SIZE      64
 #define INVALID_UMEM_FRAME UINT64_MAX
+#define MAX_WORKER_THREADS 4
+#define MAX_PENDING_QUERIES 1024
 
 // extern char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired);
+
+/* Work queue structures for multithreading */
+struct dns_work_item {
+	uint8_t *packet_data;
+	uint32_t packet_len;
+	uint64_t addr;
+	struct xsk_socket_info *xsk;
+	char domain_name[256];
+	uint16_t dns_id;
+	struct dns_work_item *next;
+};
+
+struct work_queue {
+	struct dns_work_item *head;
+	struct dns_work_item *tail;
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+	int count;
+	int shutdown;
+};
+
+/* Thread pool structure */
+struct thread_pool {
+	pthread_t workers[MAX_WORKER_THREADS];
+	struct work_queue queue;
+	int num_threads;
+	int active;
+};
 
 static struct xdp_program *prog;
 int xsk_map_fd;
 bool custom_xsk = false;
+static bool global_exit;
 
 struct config cfg = {
 	.ifindex   = -1,
@@ -177,8 +208,6 @@ static const struct option_wrapper long_options[] = {
 
 	{{0, 0, NULL,  0 }, NULL, false}
 };
-
-static bool global_exit;
 
 static struct xsk_umem_info *configure_xsk_umem(void *buffer, uint64_t size)
 {
@@ -477,20 +506,393 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 	return true;
 }
 
+/* Global thread pool */
+static struct thread_pool dns_thread_pool;
+
+/* Work queue management functions */
+static void work_queue_init(struct work_queue *queue) {
+	queue->head = NULL;
+	queue->tail = NULL;
+	queue->count = 0;
+	queue->shutdown = 0;
+	pthread_mutex_init(&queue->mutex, NULL);
+	pthread_cond_init(&queue->cond, NULL);
+}
+
+
+/* Function to send DNS response */
+static int send_dns_response(struct xsk_socket_info *xsk, uint64_t addr, uint32_t len) {
+	uint32_t tx_idx = 0;
+	int ret;
+	
+	/* Reserve slot in TX ring and send packet */
+	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
+	if (ret != 1) {
+		/* No more transmit slots, drop the packet */
+		printf("Failed to reserve TX slot\n");
+		return -1;
+	}
+	
+	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
+	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
+	xsk_ring_prod__submit(&xsk->tx, 1);
+	xsk->outstanding_tx++;
+	
+	/* Trigger kernel to send the packet */
+	ret = sendto(xsk_socket__fd(xsk->xsk), NULL, 0, MSG_DONTWAIT, NULL, 0);
+	if (ret < 0 && errno != ENOBUFS && errno != EAGAIN) {
+		printf("Failed to trigger kernel send: %s\n", strerror(errno));
+	}
+	
+	xsk->stats.tx_bytes += len;
+	xsk->stats.tx_packets++;
+	
+	printf("Queued packet for transmission: addr=0x%lx, len=%u\n", addr, len);
+	return 0;
+}
+
+/* Modified craft_response function for use with resolved IP */
+static bool craft_response_with_ip(uint8_t *pkt, const char *resolved_ip, uint32_t *new_len) {
+	/* Extract DNS header */
+	struct ethhdr *eth = (struct ethhdr *) pkt;
+	struct iphdr *ip = (struct iphdr *) (eth + 1);
+	struct udphdr *udp = (void *)ip + (ip->ihl * 4);
+	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
+	
+	/* Swap MAC addresses */
+	uint8_t tmp_mac[ETH_ALEN];
+	memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
+	memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
+	memcpy(eth->h_source, tmp_mac, ETH_ALEN);
+	
+	/* Swap IP addresses */
+	__be32 tmp_ip = ip->saddr;
+	ip->saddr = ip->daddr;
+	ip->daddr = tmp_ip;
+	
+	/* Swap UDP ports */
+	uint16_t tmp_port = udp->source;
+	udp->source = udp->dest;
+	udp->dest = tmp_port;
+	
+	/* Modify DNS header to make it a response */
+	dns->flags = htons(0x8180);
+	dns->ancount = htons(1);
+	dns->nscount = htons(0);
+	dns->arcount = htons(0);
+	
+	/* Calculate where the answer section should start */
+	uint8_t *question_ptr = (uint8_t *)(dns + 1);
+	
+	/* Skip the domain name in the question */
+	while (*question_ptr != 0) {
+		if ((*question_ptr & 0xC0) == 0xC0) {
+			question_ptr += 2;
+			break;
+		} else {
+			question_ptr += *question_ptr + 1;
+		}
+	}
+	if (*question_ptr == 0) question_ptr++;
+	
+	/* Skip QTYPE and QCLASS */
+	question_ptr += 4;
+	
+	/* Add answer record */
+	uint8_t *answer_ptr = question_ptr;
+	*answer_ptr++ = 0xC0;
+	*answer_ptr++ = 0x0C;
+	*answer_ptr++ = 0x00; *answer_ptr++ = 0x01; /* TYPE A */
+	*answer_ptr++ = 0x00; *answer_ptr++ = 0x01; /* CLASS IN */
+	*answer_ptr++ = 0x00; *answer_ptr++ = 0x00; /* TTL high */
+	*answer_ptr++ = 0x01; *answer_ptr++ = 0x2C; /* TTL low (300 sec) */
+	*answer_ptr++ = 0x00; *answer_ptr++ = 0x04; /* RDLENGTH */
+	
+	/* Convert IP address string to bytes */
+	struct in_addr addr;
+	if (inet_aton(resolved_ip, &addr) == 1) {
+		uint32_t ip_addr = ntohl(addr.s_addr);
+		*answer_ptr++ = (ip_addr >> 24) & 0xFF;
+		*answer_ptr++ = (ip_addr >> 16) & 0xFF;
+		*answer_ptr++ = (ip_addr >> 8) & 0xFF;
+		*answer_ptr++ = ip_addr & 0xFF;
+	} else {
+		return false;
+	}
+	
+	/* Calculate new packet length */
+	*new_len = (answer_ptr - pkt);
+	
+	/* Update UDP and IP lengths */
+	udp->len = htons(*new_len - sizeof(*eth) - sizeof(*ip));
+	ip->tot_len = htons(*new_len - sizeof(*eth));
+	
+	/* Recalculate checksums */
+	ip->check = 0;
+	ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+	udp->check = 0;
+	
+	return true;
+}
+
+/* Function to craft DNS error response */
+static bool craft_error_response(uint8_t *pkt, uint32_t *new_len) {
+	/* Extract DNS header */
+	struct ethhdr *eth = (struct ethhdr *) pkt;
+	struct iphdr *ip = (struct iphdr *) (eth + 1);
+	struct udphdr *udp = (void *)ip + (ip->ihl * 4);
+	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
+	
+	/* Swap MAC addresses */
+	uint8_t tmp_mac[ETH_ALEN];
+	memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
+	memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
+	memcpy(eth->h_source, tmp_mac, ETH_ALEN);
+	
+	/* Swap IP addresses */
+	__be32 tmp_ip = ip->saddr;
+	ip->saddr = ip->daddr;
+	ip->daddr = tmp_ip;
+	
+	/* Swap UDP ports */
+	uint16_t tmp_port = udp->source;
+	udp->source = udp->dest;
+	udp->dest = tmp_port;
+	
+	/* Modify DNS header to make it an error response */
+	dns->flags = htons(0x8183); /* Response, Recursion Available, Name Error (NXDOMAIN) */
+	dns->ancount = htons(0);    /* 0 Answers */
+	dns->nscount = htons(0);    /* 0 Authority RRs */
+	dns->arcount = htons(0);    /* 0 Additional RRs */
+	
+	/* Calculate packet length (no answer section added) */
+	uint8_t *question_ptr = (uint8_t *)(dns + 1);
+	
+	/* Skip the domain name in the question */
+	while (*question_ptr != 0) {
+		if ((*question_ptr & 0xC0) == 0xC0) {
+			question_ptr += 2;
+			break;
+		} else {
+			question_ptr += *question_ptr + 1;
+		}
+	}
+	if (*question_ptr == 0) question_ptr++;
+	
+	/* Skip QTYPE and QCLASS */
+	question_ptr += 4;
+	
+	/* Calculate new packet length (just up to end of question) */
+	*new_len = (question_ptr - pkt);
+	
+	/* Update UDP and IP lengths */
+	udp->len = htons(*new_len - sizeof(*eth) - sizeof(*ip));
+	ip->tot_len = htons(*new_len - sizeof(*eth));
+	
+	/* Recalculate checksums */
+	ip->check = 0;
+	ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+	udp->check = 0;
+	
+	return true;
+}
+
+static void work_queue_destroy(struct work_queue *queue) {
+	pthread_mutex_lock(&queue->mutex);
+	queue->shutdown = 1;
+	pthread_cond_broadcast(&queue->cond);
+	pthread_mutex_unlock(&queue->mutex);
+	
+	/* Free remaining work items */
+	struct dns_work_item *item = queue->head;
+	while (item) {
+		struct dns_work_item *next = item->next;
+		/* Free the frame since we're shutting down */
+		if (item->xsk && item->addr != INVALID_UMEM_FRAME) {
+			xsk_free_umem_frame(item->xsk, item->addr);
+		}
+		free(item);
+		item = next;
+	}
+	
+	pthread_mutex_destroy(&queue->mutex);
+	pthread_cond_destroy(&queue->cond);
+}
+
+static int work_queue_push(struct work_queue *queue, struct dns_work_item *item) {
+	pthread_mutex_lock(&queue->mutex);
+	
+	if (queue->count >= MAX_PENDING_QUERIES) {
+		pthread_mutex_unlock(&queue->mutex);
+		return -1; /* Queue full */
+	}
+	
+	item->next = NULL;
+	if (queue->tail) {
+		queue->tail->next = item;
+	} else {
+		queue->head = item;
+	}
+	queue->tail = item;
+	queue->count++;
+	
+	pthread_cond_signal(&queue->cond);
+	pthread_mutex_unlock(&queue->mutex);
+	return 0;
+}
+
+static struct dns_work_item *work_queue_pop(struct work_queue *queue) {
+	pthread_mutex_lock(&queue->mutex);
+	
+	while (queue->head == NULL && !queue->shutdown) {
+		pthread_cond_wait(&queue->cond, &queue->mutex);
+	}
+	
+	if (queue->shutdown) {
+		pthread_mutex_unlock(&queue->mutex);
+		return NULL;
+	}
+	
+	struct dns_work_item *item = queue->head;
+	queue->head = item->next;
+	if (queue->head == NULL) {
+		queue->tail = NULL;
+	}
+	queue->count--;
+	
+	pthread_mutex_unlock(&queue->mutex);
+	return item;
+}
+
+/* Worker thread function */
+static void *dns_worker_thread(void *arg) {
+	struct thread_pool *pool = (struct thread_pool *)arg;
+	
+	printf("DNS worker thread started\n");
+	
+	while (1) {
+		struct dns_work_item *item = work_queue_pop(&pool->queue);
+		if (!item) {
+			break; /* Shutdown */
+		}
+		
+		printf("Processing DNS query for: %s\n", item->domain_name);
+		
+		/* Perform DNS resolution */
+		uint16_t tx_id = rand() & 0xFFFF;
+		char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		
+		if (resolved_ip) {
+			printf("Resolved %s to %s\n", item->domain_name, resolved_ip);
+			
+			/* Get the original packet from umem buffer */
+			uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
+			
+			/* Create response packet directly in the original buffer */
+			uint32_t new_len;
+			if (craft_response_with_ip(original_pkt, resolved_ip, &new_len)) {
+				/* Send response using the modified original packet */
+				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
+					printf("Successfully queued DNS response for %s\n", item->domain_name);
+					/* Process any completed transmissions */
+					complete_tx(item->xsk);
+				} else {
+					printf("Failed to send DNS response for %s\n", item->domain_name);
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			} else {
+				printf("Failed to create response packet for %s, sending error response\n", item->domain_name);
+				
+				/* If we can't create a successful response, send an error response */
+				uint32_t error_len;
+				if (craft_error_response(original_pkt, &error_len)) {
+					if (send_dns_response(item->xsk, item->addr, error_len) == 0) {
+						printf("Successfully sent DNS error response for %s\n", item->domain_name);
+						complete_tx(item->xsk);
+					} else {
+						printf("Failed to send DNS error response for %s\n", item->domain_name);
+						xsk_free_umem_frame(item->xsk, item->addr);
+					}
+				} else {
+					printf("Failed to create DNS error response for %s\n", item->domain_name);
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			}
+			
+			free(resolved_ip);
+		} else {
+			printf("Failed to resolve %s, sending error response\n", item->domain_name);
+			
+			/* Send DNS error response */
+			uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
+			uint32_t new_len;
+			
+			if (craft_error_response(original_pkt, &new_len)) {
+				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
+					printf("Successfully sent DNS error response for %s\n", item->domain_name);
+					complete_tx(item->xsk);
+				} else {
+					printf("Failed to send DNS error response for %s\n", item->domain_name);
+					xsk_free_umem_frame(item->xsk, item->addr);
+				}
+			} else {
+				printf("Failed to create DNS error response for %s\n", item->domain_name);
+				xsk_free_umem_frame(item->xsk, item->addr);
+			}
+		}
+		
+		/* Cleanup */
+		free(item);
+	}
+	
+	printf("DNS worker thread exiting\n");
+	return NULL;
+}
+
+/* Thread pool management */
+static int thread_pool_init(struct thread_pool *pool, int num_threads) {
+	if (num_threads > MAX_WORKER_THREADS) {
+		num_threads = MAX_WORKER_THREADS;
+	}
+	
+	pool->num_threads = num_threads;
+	pool->active = 1;
+	work_queue_init(&pool->queue);
+	
+	/* Create worker threads */
+	for (int i = 0; i < num_threads; i++) {
+		if (pthread_create(&pool->workers[i], NULL, dns_worker_thread, pool) != 0) {
+			fprintf(stderr, "Failed to create worker thread %d\n", i);
+			return -1;
+		}
+	}
+	
+	printf("Created %d DNS worker threads\n", num_threads);
+	return 0;
+}
+
+static void thread_pool_destroy(struct thread_pool *pool) {
+	pool->active = 0;
+	work_queue_destroy(&pool->queue);
+	
+	/* Wait for all threads to finish */
+	for (int i = 0; i < pool->num_threads; i++) {
+		pthread_join(pool->workers[i], NULL);
+	}
+	
+	printf("All DNS worker threads terminated\n");
+}
+
 static bool process_packet(struct xsk_socket_info *xsk,
 			   uint64_t addr, uint32_t len)
 {
 	uint8_t *pkt = xsk_umem__get_data(xsk->umem->buffer, addr);
 
-	/* This block now processes IPv4 ICMP ECHO requests */
-	printf("WOWOWOWO\n");
-	int ret;
-	uint32_t tx_idx = 0;
-	uint8_t tmp_mac[ETH_ALEN];
-	__be32 tmp_ip; /* Use __be32 for IPv4 addresses */
+	/* Process DNS packets */
+	printf("Processing packet\n");
 	struct ethhdr *eth = (struct ethhdr *) pkt;
-	struct iphdr *ip = (struct iphdr *) (eth + 1); /* Renamed to 'ip' */
-    struct udphdr *udp = (void *)ip + (ip->ihl * 4);
+	struct iphdr *ip = (struct iphdr *) (eth + 1);
+	struct udphdr *udp = (void *)ip + (ip->ihl * 4);
 
 	printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
 
@@ -501,27 +903,49 @@ static bool process_packet(struct xsk_socket_info *xsk,
 		(udp->dest != __constant_htons(53) && udp->source != __constant_htons(53)))
 		return false;
 
+	/* Extract DNS header and domain name */
+	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
+	
+	/* Only process DNS queries (not responses) */
+	if (ntohs(dns->flags) & 0x8000) {
+		return false;
+	}
 
-	/* Reserve slot in TX ring and send packet */
-	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
-	if (ret != 1) {
-		/* No more transmit slots, drop the packet */
+	/* Extract domain name */
+	char domain_name[256];
+	uint8_t *dns_payload = (uint8_t *)(dns + 1);
+	int name_len = extract_domain_name(dns_payload, domain_name, sizeof(domain_name));
+	
+	if (name_len <= 0) {
+		printf("Failed to extract domain name\n");
+		return false;
+	}
+
+	printf("DNS Query for domain: %s (queuing for async resolution)\n", domain_name);
+
+	/* Create work item for thread pool */
+	struct dns_work_item *work_item = malloc(sizeof(struct dns_work_item));
+	if (!work_item) {
+		printf("Failed to allocate work item\n");
 		return false;
 	}
 	
-	uint32_t new_len;
-
-	if (!craft_response(pkt, tmp_mac, &tmp_ip, &new_len)) {
+	/* We don't need to copy packet data, just store the frame info */
+	work_item->packet_data = NULL; /* Not used anymore */
+	work_item->packet_len = len;
+	work_item->addr = addr;
+	work_item->xsk = xsk;
+	strcpy(work_item->domain_name, domain_name);
+	work_item->dns_id = ntohs(dns->id);
+	
+	/* Submit to thread pool */
+	if (work_queue_push(&dns_thread_pool.queue, work_item) != 0) {
+		printf("Work queue full, dropping query\n");
+		free(work_item);
 		return false;
 	}
-
-	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
-	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = new_len;
-	xsk_ring_prod__submit(&xsk->tx, 1);
-	xsk->outstanding_tx++;
-
-	xsk->stats.tx_bytes += new_len;
-	xsk->stats.tx_packets++;
+	
+	/* Don't free the frame yet - it will be freed by the worker thread */
 	return true;
 }
 
@@ -799,10 +1223,19 @@ int main(int argc, char **argv)
 		exit(EXIT_FAILURE);
 	}
 
+	/* Initialize DNS thread pool */
+	if (thread_pool_init(&dns_thread_pool, MAX_WORKER_THREADS) != 0) {
+		fprintf(stderr, "ERROR: Failed to initialize DNS thread pool\n");
+		exit(EXIT_FAILURE);
+	}
+
 	/* Receive and count packets than drop them */
 	rx_and_process(&cfg, xsk_socket);
 
 	/* Cleanup */
+	printf("Shutting down DNS thread pool...\n");
+	thread_pool_destroy(&dns_thread_pool);
+	
 	xsk_socket__delete(xsk_socket->xsk);
 	xsk_umem__delete(umem->umem);
 	free(packet_buffer);
