@@ -29,11 +29,14 @@
 #include "../common/common_params.h"
 #include "../common/common_user_bpf_xdp.h"
 #include "../common/common_libbpf.h"
+#include "resolver.c"
 
 #define NUM_FRAMES         4096
 #define FRAME_SIZE         XSK_UMEM__DEFAULT_FRAME_SIZE
 #define RX_BATCH_SIZE      64
 #define INVALID_UMEM_FRAME UINT64_MAX
+
+// extern char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired);
 
 static struct xdp_program *prog;
 int xsk_map_fd;
@@ -406,7 +409,11 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 		}
 	}
 	if (*question_ptr == 0) question_ptr++; /* Skip final null byte */
-	
+
+    uint16_t tx_id = rand() & 0xFFFF;
+
+	char *resolved_ip = resolve_dns(tx_id, domain_name, 0);
+
 	/* Skip QTYPE (2 bytes) and QCLASS (2 bytes) */
 	question_ptr += 4;
 	
@@ -435,12 +442,22 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 	/* RDLENGTH: 4 bytes (IPv4 address) */
 	*answer_ptr++ = 0x00;
 	*answer_ptr++ = 0x04;
-	
-	/* RDATA: Dummy IP address (192.168.1.100) */
-	*answer_ptr++ = 192;
-	*answer_ptr++ = 168;
-	*answer_ptr++ = 1;
-	*answer_ptr++ = 100;
+
+	/* Convert IP address string to 4 bytes */
+	if (resolved_ip) {
+		struct in_addr addr;
+		if (inet_aton(resolved_ip, &addr) == 1) {
+			uint32_t ip_addr = ntohl(addr.s_addr);
+			*answer_ptr++ = (ip_addr >> 24) & 0xFF;
+			*answer_ptr++ = (ip_addr >> 16) & 0xFF;
+			*answer_ptr++ = (ip_addr >> 8) & 0xFF;
+			*answer_ptr++ = ip_addr & 0xFF;
+		}
+		free(resolved_ip);
+	} else {
+		printf("Oh nooooo, idk didn't return anything");
+		return false;
+	}
 	
 	/* Calculate new packet length */
 	*new_len = (answer_ptr - pkt);
@@ -679,6 +696,8 @@ static void exit_application(int signal)
 
 int main(int argc, char **argv)
 {
+    srand(time(NULL));
+
 	int ret;
 	void *packet_buffer;
 	uint64_t packet_buffer_size;

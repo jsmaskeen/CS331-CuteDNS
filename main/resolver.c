@@ -383,34 +383,34 @@ char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired)
     return NULL;
 }
 
-int main(int argc, char *argv[])
-{
-    if (argc < 2)
-    {
-        fprintf(stderr, "Usage: %s <domain_name>\n", argv[0]);
-        return 1;
-    }
+// int main(int argc, char *argv[])
+// {
+//     if (argc < 2)
+//     {
+//         fprintf(stderr, "Usage: %s <domain_name>\n", argv[0]);
+//         return 1;
+//     }
 
-    const char *domain_to_resolve = argv[1];
+//     const char *domain_to_resolve = argv[1];
 
-    srand(time(NULL));
-    uint16_t tx_id = rand() & 0xFFFF;
+//     srand(time(NULL));
+//     uint16_t tx_id = rand() & 0xFFFF;
 
-    printf("--- Resolving %s (TX_ID: %u) (Iterative) ---\n", domain_to_resolve, tx_id);
-    // red desired = 0 -> iterative
-    char *resolved_ip = resolve_dns(tx_id, domain_to_resolve, 0);
+//     printf("--- Resolving %s (TX_ID: %u) (Iterative) ---\n", domain_to_resolve, tx_id);
+//     // red desired = 0 -> iterative
+//     char *resolved_ip = resolve_dns(tx_id, domain_to_resolve, 0);
 
-    if (resolved_ip != NULL)
-    {
-        printf("\n=====================================\n");
-        printf("Final Answer for %s: %s\n", domain_to_resolve, resolved_ip);
-    }
-    else
-    {
-        printf("\n=====================================\n");
-        printf("Failed to resolve %s\n", domain_to_resolve);
-        printf("=====================================\n");
-    }
+//     if (resolved_ip != NULL)
+//     {
+//         printf("\n=====================================\n");
+//         printf("Final Answer for %s: %s\n", domain_to_resolve, resolved_ip);
+//     }
+//     else
+//     {
+//         printf("\n=====================================\n");
+//         printf("Failed to resolve %s\n", domain_to_resolve);
+//         printf("=====================================\n");
+//     }
 
-    return 0;
-}
+//     return 0;
+// }
