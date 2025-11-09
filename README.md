@@ -50,6 +50,7 @@ dnsperf -s 172.17.0.2 -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v
 read what these mean at: https://github.com/DNSPerf/dnsperf
 
 no xdp:
+```
 Statistics:
 
   Queries sent:         174
@@ -63,8 +64,11 @@ Statistics:
 
   Average Latency (s):  2.571676 (min 0.263469, max 14.740636)
   Latency StdDev (s):   3.079378
+```
 
 with xdp:
+
+```
 Statistics:
 
   Queries sent:         188
@@ -78,7 +82,7 @@ Statistics:
 
   Average Latency (s):  2.183755 (min 0.262075, max 14.362887)
   Latency StdDev (s):   1.771998
-
+```
 
 
 
@@ -112,3 +116,4 @@ docker exec -it 7c16a16fe6bc bash
 docker run --rm -it --privileged --network=host testing
 
 docker run --rm -it --privileged -p 1053:53/udp testing
+
