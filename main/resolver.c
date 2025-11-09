@@ -21,6 +21,8 @@ const char *ROOT_NAME_SERVERS[] = {
     "192.36.148.17", "192.58.128.30", "193.0.14.129", "199.7.83.42",
     "202.12.27.33", NULL};
 
+static char nxdomain_signal[] = "NXDOMAIN";
+
 #pragma pack(push, 1)
 struct DNSHeader
 {
@@ -244,7 +246,14 @@ char *resolve_dns_recursive(uint16_t tx_id, const char *domain_name, const char 
 
     if ((ntohs(resp_header->flags) & 0x0F) != 0)
     {
-        fprintf(stderr, "Server %s returned error code %d\n", server_ip, (ntohs(resp_header->flags) & 0x0F));
+
+        int rcode = (ntohs(resp_header->flags) & 0x0F);
+        fprintf(stderr, "Server %s returned error code %d\n", server_ip, rcode);
+
+        if (rcode == 3) { // RCODE 3 is NXDOMAIN
+            return nxdomain_signal; 
+        }
+        
         return NULL;
     }
 
@@ -372,6 +381,11 @@ char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired)
     for (int i = 0; ROOT_NAME_SERVERS[i] != NULL; i++)
     {
         char *result = resolve_dns_recursive(tx_id, domain_name, ROOT_NAME_SERVERS[i], rec_desired, 0);
+
+        if (result == nxdomain_signal)
+        {
+            return nxdomain_signal; 
+        }
 
         if (result != NULL)
         {
