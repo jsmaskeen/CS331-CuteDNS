@@ -47,9 +47,9 @@ int xdp_pass_prog(struct xdp_md *ctx)
 
     bpf_printk("UDP src port: %d, dst port: %d", __constant_ntohs(udp->source), __constant_ntohs(udp->dest));
 
-    // --- Check if source or destination port is 53 (DNS) ---
-    if (udp->dest == __constant_htons(53) || udp->source == __constant_htons(53)) {
-        return bpf_redirect_map(&xsks_map, index, 0);
+    // --- Check if destination port is 53 (DNS) ---
+    if (udp->dest == __constant_htons(53)) {
+        return bpf_redirect_map(&xsks_map, index, XDP_ABORTED);
     }
 
     return XDP_PASS;

@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y \
     iputils-ping \
     linux-headers-generic \
     libc6-dev-i386\
+    ufw\
     m4\
     git\
     libpcap-dev\
@@ -38,6 +39,6 @@ RUN ufw allow out proto udp from any to any
 
 
 WORKDIR /src/main
-CMD ["./af_xdp_user", "-d", "eth0"]
+# CMD ["./af_xdp_user", "-d", "eth0", "--filename", "./af_xdp_kern.o"]
 
 EXPOSE 53
