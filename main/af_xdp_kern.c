@@ -1,3 +1,4 @@
+#include <arpa/inet.h>
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
 #include <linux/if_ether.h>
@@ -16,6 +17,7 @@ struct {
 SEC("xdp")
 int xdp_pass_prog(struct xdp_md *ctx)
 {
+    bpf_printk("HERE\n");
     void *data_end = (void *)(long)ctx->data_end;
     void *data     = (void *)(long)ctx->data;
 
@@ -43,6 +45,8 @@ int xdp_pass_prog(struct xdp_md *ctx)
         return XDP_PASS;
 
     __u32 index = ctx->rx_queue_index;
+
+    bpf_printk("UDP src port: %d, dst port: %d", __constant_ntohs(udp->source), __constant_ntohs(udp->dest));
 
     // --- Check if source or destination port is 53 (DNS) ---
     if (udp->dest == __constant_htons(53) || udp->source == __constant_htons(53)) {

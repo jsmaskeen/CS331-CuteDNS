@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-
 #include <assert.h>
 #include <errno.h>
 #include <getopt.h>
@@ -22,7 +20,7 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <linux/ip.h>
-#include <linux/icmp.h>
+#include <linux/udp.h>
 #include <linux/if_link.h>
 #include <linux/if_ether.h>
 #include <linux/ipv6.h>
@@ -40,6 +38,7 @@
 static struct xdp_program *prog;
 int xsk_map_fd;
 bool custom_xsk = false;
+
 struct config cfg = {
 	.ifindex   = -1,
 };
@@ -50,6 +49,7 @@ struct xsk_umem_info {
 	struct xsk_umem *umem;
 	void *buffer;
 };
+
 struct stats_record {
 	uint64_t timestamp;
 	uint64_t rx_packets;
@@ -57,6 +57,7 @@ struct stats_record {
 	uint64_t tx_packets;
 	uint64_t tx_bytes;
 };
+
 struct xsk_socket_info {
 	struct xsk_ring_cons rx;
 	struct xsk_ring_prod tx;
@@ -294,59 +295,182 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	uint8_t *pkt = xsk_umem__get_data(xsk->umem->buffer, addr);
 
 	/* This block now processes IPv4 ICMP ECHO requests */
-	if (true) {
-		printf("WOWOWOWO\n");
-		int ret;
-		uint32_t tx_idx = 0;
-		uint8_t tmp_mac[ETH_ALEN];
-		__be32 tmp_ip; /* Use __be32 for IPv4 addresses */
-		struct ethhdr *eth = (struct ethhdr *) pkt;
-		struct iphdr *ip = (struct iphdr *) (eth + 1); /* Renamed to 'ip' */
-		struct icmphdr *icmp = (struct icmphdr *) (ip + 1);
+	printf("WOWOWOWO\n");
+	int ret;
+	uint32_t tx_idx = 0;
+	uint8_t tmp_mac[ETH_ALEN];
+	__be32 tmp_ip; /* Use __be32 for IPv4 addresses */
+	struct ethhdr *eth = (struct ethhdr *) pkt;
+	struct iphdr *ip = (struct iphdr *) (eth + 1); /* Renamed to 'ip' */
+    struct udphdr *udp = (void *)ip + (ip->ihl * 4);
 
-		/* Validate for IPv4 ICMP ECHO */
-		if (ntohs(eth->h_proto) != ETH_P_IP ||
-		    len < (sizeof(*eth) + sizeof(*ip) + sizeof(*icmp)) ||
-		    ip->protocol != IPPROTO_ICMP ||
-		    icmp->type != ICMP_ECHO)
-			return false;
+	struct dnshdr {
+		uint16_t id;
+		uint16_t flags;
+		uint16_t qdcount;
+		uint16_t ancount;
+		uint16_t nscount;
+		uint16_t arcount;
+	} __attribute__((packed));
 
-		/* Swap MAC addresses */
-		memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
-		memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
-		memcpy(eth->h_source, tmp_mac, ETH_ALEN);
+	printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
 
-		/* Swap IP addresses */
-		tmp_ip = ip->saddr;
-		ip->saddr = ip->daddr;
-		ip->daddr = tmp_ip;
+	/* Check if this is a UDP packet on port 53 (DNS) */
+	if (ntohs(eth->h_proto) != ETH_P_IP ||
+		len < (sizeof(*eth) + sizeof(*ip) + sizeof(*udp) + sizeof(struct dnshdr)) ||
+		ip->protocol != IPPROTO_UDP ||
+		(udp->dest != __constant_htons(53) && udp->source != __constant_htons(53)))
+		return false;
 
-		icmp->type = ICMP_ECHOREPLY;
+	/* Extract DNS header */
+	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
 
-		csum_replace2(&icmp->checksum,
-			      htons(ICMP_ECHO << 8),
-			      htons(ICMP_ECHOREPLY << 8));
-                      
-		ip->check = 0;
-		ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+	printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
+		   ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
 
-		/* Reserve slot in TX ring and send packet */
-		ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
-		if (ret != 1) {
-			/* No more transmit slots, drop the packet */
-			return false;
+	/* Parse DNS questions and perform iterative resolution */
+	uint8_t *dns_data = (uint8_t *)((void *)dns + sizeof(struct dnshdr));
+	uint8_t *end_of_packet = pkt + len;
+	int questions = ntohs(dns->qdcount);
+
+	/* Skip over questions to find where we can add answers */
+	uint8_t *question_ptr = dns_data;
+	for (int q = 0; q < questions && question_ptr < end_of_packet; q++) {
+		/* Skip domain name (labels) */
+		while (question_ptr < end_of_packet && *question_ptr != 0) {
+			if ((*question_ptr & 0xC0) == 0xC0) {
+				/* Compressed name - skip 2 bytes */
+				question_ptr += 2;
+				break;
+			} else {
+				/* Regular label - skip length + data */
+				question_ptr += *question_ptr + 1;
+			}
 		}
-
-		xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
-		xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
-		xsk_ring_prod__submit(&xsk->tx, 1);
-		xsk->outstanding_tx++;
-
-		xsk->stats.tx_bytes += len;
-		xsk->stats.tx_packets++;
-		return true;
+		if (question_ptr < end_of_packet && *question_ptr == 0)
+			question_ptr++; /* Skip null terminator */
+		question_ptr += 4; /* Skip QTYPE and QCLASS */
 	}
-	return false;
+
+	/* Simple iterative resolution - add a hardcoded A record response */
+	if (ntohs(dns->flags) & 0x8000) {
+		/* This is already a response, don't process */
+		return false;
+	}
+
+	/* Create DNS response */
+	dns->flags = htons(0x8180); /* Standard response, no error */
+	dns->ancount = htons(1); /* One answer */
+
+	/* Add answer record at question_ptr */
+	if (question_ptr + 16 > end_of_packet) {
+		/* Not enough space for answer */
+		return false;
+	}
+
+	/* Answer: compressed name pointer back to question */
+	*question_ptr++ = 0xC0;
+	*question_ptr++ = 0x0C; /* Points to offset 12 (start of questions) */
+
+	/* TYPE A */
+	*((uint16_t *)question_ptr) = htons(1);
+	question_ptr += 2;
+
+	/* CLASS IN */
+	*((uint16_t *)question_ptr) = htons(1);
+	question_ptr += 2;
+
+	/* TTL (300 seconds) */
+	*((uint32_t *)question_ptr) = htonl(300);
+	question_ptr += 4;
+
+	/* RDLENGTH (4 bytes for IPv4) */
+	*((uint16_t *)question_ptr) = htons(4);
+	question_ptr += 2;
+
+	/* RDATA - IP address (example: 93.184.216.34 for example.com) */
+	*((uint32_t *)question_ptr) = inet_addr("93.184.216.34");
+	question_ptr += 4;
+
+	/* Update packet length */
+	len = question_ptr - pkt;
+
+	/* Update UDP length */
+	udp->len = htons(len - sizeof(*eth) - sizeof(*ip));
+
+	/* Swap MAC addresses */
+	memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
+	memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
+	memcpy(eth->h_source, tmp_mac, ETH_ALEN);
+
+	/* Swap IP addresses */
+	tmp_ip = ip->saddr;
+	ip->saddr = ip->daddr;
+	ip->daddr = tmp_ip;
+
+	/* Recalculate UDP checksum (set to 0 for simplicity) */
+	udp->check = 0;
+
+	/* Recalculate IP checksum */
+	ip->check = 0;
+	ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+
+	/* Send response */
+	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
+	if (ret != 1) {
+		return false;
+	}
+
+	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
+	xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
+	xsk_ring_prod__submit(&xsk->tx, 1);
+	xsk->outstanding_tx++;
+
+	xsk->stats.tx_bytes += len;
+	xsk->stats.tx_packets++;
+	return true;
+	
+	/* Validate for IPv4 ICMP ECHO */
+	// if (ntohs(eth->h_proto) != ETH_P_IP ||
+	// 	len < (sizeof(*eth) + sizeof(*ip) + sizeof(*icmp)) ||
+	// 	ip->protocol != IPPROTO_ICMP ||
+	// 	icmp->type != ICMP_ECHO)
+	// 	return false;
+
+	// /* Swap MAC addresses */
+	// memcpy(tmp_mac, eth->h_dest, ETH_ALEN);
+	// memcpy(eth->h_dest, eth->h_source, ETH_ALEN);
+	// memcpy(eth->h_source, tmp_mac, ETH_ALEN);
+
+	// /* Swap IP addresses */
+	// tmp_ip = ip->saddr;
+	// ip->saddr = ip->daddr;
+	// ip->daddr = tmp_ip;
+
+	// icmp->type = ICMP_ECHOREPLY;
+
+	// csum_replace2(&icmp->checksum,
+	// 			htons(ICMP_ECHO << 8),
+	// 			htons(ICMP_ECHOREPLY << 8));
+					
+	// ip->check = 0;
+	// ip->check = ip_csum((unsigned short *)ip, ip->ihl * 2);
+
+	// /* Reserve slot in TX ring and send packet */
+	// ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
+	// if (ret != 1) {
+	// 	/* No more transmit slots, drop the packet */
+	// 	return false;
+	// }
+
+	// xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->addr = addr;
+	// xsk_ring_prod__tx_desc(&xsk->tx, tx_idx)->len = len;
+	// xsk_ring_prod__submit(&xsk->tx, 1);
+	// xsk->outstanding_tx++;
+
+	// xsk->stats.tx_bytes += len;
+	// xsk->stats.tx_packets++;
+	// return true;
 }
 
 static void handle_receive_packets(struct xsk_socket_info *xsk)
@@ -526,7 +650,6 @@ int main(int argc, char **argv)
 	struct rlimit rlim = {RLIM_INFINITY, RLIM_INFINITY};
 	struct xsk_umem_info *umem;
 	struct xsk_socket_info *xsk_socket;
-	pthread_t stats_poll_thread;
 	int err;
 	char errmsg[1024];
 
