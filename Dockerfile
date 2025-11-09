@@ -38,6 +38,7 @@ RUN ufw allow proto udp from any to any
 RUN ufw allow out proto udp from any to any
 
 WORKDIR /src/main
+RUN gcc -o server server.c
 # CMD ["./af_xdp_user", "-d", "eth0", "--filename", "./af_xdp_kern.o"]
 
 EXPOSE 53

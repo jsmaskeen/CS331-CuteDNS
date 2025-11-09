@@ -38,6 +38,7 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 
 9. See that xdp mode is native! (means zero copy works)
 
+10. Comparing with no XDP. Run `gcc server.c -o server -Wall`. Run `./server`.
 
 ---
 ???
