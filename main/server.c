@@ -51,7 +51,7 @@ void work_queue_push(struct WorkQueue *q, struct ThreadArgs *task)
 
     while (q->count >= MAX_PENDING_REQUESTS)
     {
-        printf("Work queue is full, waiting...\n");
+        // printf("Work queue is full, waiting...\n");
         pthread_cond_wait(&q->cond_not_full, &q->mutex);
     }
 
@@ -89,8 +89,8 @@ void *handle_request(void *arg)
     unsigned char response_buffer[BUFFER_SIZE];
     memset(response_buffer, 0, BUFFER_SIZE);
 
-    printf("\n--- [Worker %lu] Received Query from %s:%d ---\n",
-           pthread_self(), inet_ntoa(args->client_addr.sin_addr), ntohs(args->client_addr.sin_port));
+    // printf("\n--- [Worker %lu] Received Query from %s:%d ---\n",
+    //        pthread_self(), inet_ntoa(args->client_addr.sin_addr), ntohs(args->client_addr.sin_port));
 
     struct DNSHeader *req_header = (struct DNSHeader *)args->request_buffer;
     unsigned char *qname_ptr = args->request_buffer + sizeof(struct DNSHeader);
@@ -107,13 +107,13 @@ void *handle_request(void *arg)
 
     if (ntohs(req_header->qdcount) != 1 || (client_flags & 0x8000))
     {
-        fprintf(stderr, "[Worker %lu] Ignoring non-standard query.\n", pthread_self());
+        // fprintf(stderr, "[Worker %lu] Ignoring non-standard query.\n", pthread_self());
         free(args);
         return NULL;
     }
 
-    printf("[Worker %lu] Resolving: %s (Type: %u, Class: %u)\n",
-           pthread_self(), domain_name, ntohs(qtail->qtype), ntohs(qtail->qclass));
+    // printf("[Worker %lu] Resolving: %s (Type: %u, Class: %u)\n",
+        //    pthread_self(), domain_name, ntohs(qtail->qtype), ntohs(qtail->qclass));
 
     uint16_t server_tx_id = rand() & 0xFFFF;
     char *resolved_ip = resolve_dns(server_tx_id, domain_name, rec_desired);
@@ -133,13 +133,13 @@ void *handle_request(void *arg)
 
     if (resolved_ip == nxdomain_signal)
     {
-        printf("[Worker %lu] Resolution failed (NXDOMAIN)\n", pthread_self());
+        // printf("[Worker %lu] Resolution failed (NXDOMAIN)\n", pthread_self());
         resp_flags |= 0x0003;
         resp_header->ancount = htons(0);
     }
     else if (resolved_ip != NULL)
     {
-        printf("[Worker %lu] Resolution success: %s\n", pthread_self(), resolved_ip);
+        // printf("[Worker %lu] Resolution success: %s\n", pthread_self(), resolved_ip);
         resp_flags |= 0x0000;
         resp_header->ancount = htons(1);
 
@@ -160,7 +160,7 @@ void *handle_request(void *arg)
     }
     else
     {
-        printf("[Worker %lu] Resolution failed (SERVFAIL)\n", pthread_self());
+        // printf("[Worker %lu] Resolution failed (SERVFAIL)\n", pthread_self());
         resp_flags |= 0x0002;
         resp_header->ancount = htons(0);
     }
@@ -181,7 +181,7 @@ void *handle_request(void *arg)
 void *worker_thread_function(void *arg)
 {
     struct WorkQueue *q = (struct WorkQueue *)arg;
-    printf("Worker thread %lu started...\n", pthread_self());
+    // printf("Worker thread %lu started...\n", pthread_self());
 
     while (1)
     {
@@ -217,7 +217,7 @@ int main(void)
     if (bind(sockfd, (const struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0)
     {
         perror("bind failed");
-        fprintf(stderr, "Error: Failed to bind to port 53. Are you running as root (or with sudo)?\n");
+        // fprintf(stderr, "Error: Failed to bind to port 53. Are you running as root (or with sudo)?\n");
         close(sockfd);
         exit(EXIT_FAILURE);
     }
@@ -234,7 +234,7 @@ int main(void)
         }
     }
 
-    printf("DNS server listening on port %d with %d worker threads...\n", DNS_PORT, MAX_WORKER_THREADS);
+    // printf("DNS server listening on port %d with %d worker threads...\n", DNS_PORT, MAX_WORKER_THREADS);
 
     while (1)
     {

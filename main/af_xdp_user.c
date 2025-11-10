@@ -378,8 +378,8 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
     struct udphdr *udp = (void *)ip + (ip->ihl * 4);
 	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
 
-	printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
-		   ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
+	// printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
+		//    ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
 
 	/* Only respond to DNS queries (not responses) */
 	if (ntohs(dns->flags) & 0x8000) {
@@ -393,9 +393,9 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 	int name_len = extract_domain_name(dns_payload, domain_name, sizeof(domain_name));
 	
 	if (name_len > 0) {
-		printf("DNS Query for domain: %s\n", domain_name);
+		// printf("DNS Query for domain: %s\n", domain_name);
 	} else {
-		printf("Failed to extract domain name\n");
+		// printf("Failed to extract domain name\n");
 		return false;
 	}
 
@@ -484,7 +484,7 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 		}
 		free(resolved_ip);
 	} else {
-		printf("Oh nooooo, idk didn't return anything");
+		// printf("Oh nooooo, idk didn't return anything");
 		return false;
 	}
 	
@@ -529,7 +529,7 @@ static int send_dns_response(struct xsk_socket_info *xsk, uint64_t addr, uint32_
 	ret = xsk_ring_prod__reserve(&xsk->tx, 1, &tx_idx);
 	if (ret != 1) {
 		/* No more transmit slots, drop the packet */
-		printf("Failed to reserve TX slot\n");
+		// printf("Failed to reserve TX slot\n");
 		return -1;
 	}
 	
@@ -541,13 +541,13 @@ static int send_dns_response(struct xsk_socket_info *xsk, uint64_t addr, uint32_
 	/* Trigger kernel to send the packet */
 	ret = sendto(xsk_socket__fd(xsk->xsk), NULL, 0, MSG_DONTWAIT, NULL, 0);
 	if (ret < 0 && errno != ENOBUFS && errno != EAGAIN) {
-		printf("Failed to trigger kernel send: %s\n", strerror(errno));
+		// printf("Failed to trigger kernel send: %s\n", strerror(errno));
 	}
 	
 	xsk->stats.tx_bytes += len;
 	xsk->stats.tx_packets++;
 	
-	printf("Queued packet for transmission: addr=0x%lx, len=%u\n", addr, len);
+	// printf("Queued packet for transmission: addr=0x%lx, len=%u\n", addr, len);
 	return 0;
 }
 
@@ -768,7 +768,7 @@ static struct dns_work_item *work_queue_pop(struct work_queue *queue) {
 static void *dns_worker_thread(void *arg) {
 	struct thread_pool *pool = (struct thread_pool *)arg;
 	
-	printf("DNS worker thread started\n");
+	// printf("DNS worker thread started\n");
 	
 	while (1) {
 		struct dns_work_item *item = work_queue_pop(&pool->queue);
@@ -776,7 +776,7 @@ static void *dns_worker_thread(void *arg) {
 			break; /* Shutdown */
 		}
 		
-		printf("Processing DNS query for: %s\n", item->domain_name);
+		// printf("Processing DNS query for: %s\n", item->domain_name);
 		
 		/* Perform DNS resolution */
 		uint16_t tx_id = rand() & 0xFFFF;
@@ -788,34 +788,34 @@ static void *dns_worker_thread(void *arg) {
 		if (resolved_ip == nxdomain_signal) {
 			/* (NXDOMAIN) */
 			/* The resolver confirmed the domain does not exist. */
-			printf("Failed to resolve %s (NXDOMAIN), sending error response\n", item->domain_name);
+			// printf("Failed to resolve %s (NXDOMAIN), sending error response\n", item->domain_name);
 			
 			if (craft_error_response(original_pkt, &new_len, 3)) { // RCODE 3 = NXDOMAIN
 				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
-					printf("Successfully sent DNS error response for %s\n", item->domain_name);
+					// printf("Successfully sent DNS error response for %s\n", item->domain_name);
 					complete_tx(item->xsk);
 				} else {
-					printf("Failed to send DNS error response for %s\n", item->domain_name);
+					// printf("Failed to send DNS error response for %s\n", item->domain_name);
 					xsk_free_umem_frame(item->xsk, item->addr);
 				}
 			} else {
-				printf("Failed to create DNS error response for %s\n", item->domain_name);
+				// printf("Failed to create DNS error response for %s\n", item->domain_name);
 				xsk_free_umem_frame(item->xsk, item->addr);
 			}
 
 		} else if (resolved_ip != NULL) {
-			printf("Resolved %s to %s\n", item->domain_name, resolved_ip);
+			// printf("Resolved %s to %s\n", item->domain_name, resolved_ip);
 			
 			if (craft_response_with_ip(original_pkt, resolved_ip, &new_len)) {
 				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
-					printf("Successfully queued DNS response for %s\n", item->domain_name);
+					// printf("Successfully queued DNS response for %s\n", item->domain_name);
 					complete_tx(item->xsk);
 				} else {
-					printf("Failed to send DNS response for %s\n", item->domain_name);
+					// printf("Failed to send DNS response for %s\n", item->domain_name);
 					xsk_free_umem_frame(item->xsk, item->addr);
 				}
 			} else {
-				printf("Failed to create success response packet for %s, sending SERVFAIL\n", item->domain_name);
+				// printf("Failed to create success response packet for %s, sending SERVFAIL\n", item->domain_name);
 				uint32_t error_len;
 				if (craft_error_response(original_pkt, &error_len, 2)) { // RCODE 2 = SERVFAIL
 					if (send_dns_response(item->xsk, item->addr, error_len) == 0) {
@@ -833,18 +833,18 @@ static void *dns_worker_thread(void *arg) {
 		} else {
 			/* (NULL) */
 			/* The resolver timed out or failed. This is our fault (SERVFAIL). */
-			printf("Failed to resolve %s (timeout/SERVFAIL), sending error response\n", item->domain_name);
+			// printf("Failed to resolve %s (timeout/SERVFAIL), sending error response\n", item->domain_name);
 			
 			if (craft_error_response(original_pkt, &new_len, 2)) { // RCODE 2 = SERVFAIL
 				if (send_dns_response(item->xsk, item->addr, new_len) == 0) {
-					printf("Successfully sent DNS SERVFAIL response for %s\n", item->domain_name);
+					// printf("Successfully sent DNS SERVFAIL response for %s\n", item->domain_name);
 					complete_tx(item->xsk);
 				} else {
-					printf("Failed to send DNS SERVFAIL response for %s\n", item->domain_name);
+					// printf("Failed to send DNS SERVFAIL response for %s\n", item->domain_name);
 					xsk_free_umem_frame(item->xsk, item->addr);
 				}
 			} else {
-				printf("Failed to create DNS SERVFAIL response for %s\n", item->domain_name);
+				// printf("Failed to create DNS SERVFAIL response for %s\n", item->domain_name);
 				xsk_free_umem_frame(item->xsk, item->addr);
 			}
 		}
@@ -853,7 +853,7 @@ static void *dns_worker_thread(void *arg) {
 		free(item);
 	}
 	
-	printf("DNS worker thread exiting\n");
+	// printf("DNS worker thread exiting\n");
 	return NULL;
 }
 
@@ -870,12 +870,12 @@ static int thread_pool_init(struct thread_pool *pool, int num_threads) {
 	/* Create worker threads */
 	for (int i = 0; i < num_threads; i++) {
 		if (pthread_create(&pool->workers[i], NULL, dns_worker_thread, pool) != 0) {
-			fprintf(stderr, "Failed to create worker thread %d\n", i);
+			// fprintf(stderr, "Failed to create worker thread %d\n", i);
 			return -1;
 		}
 	}
 	
-	printf("Created %d DNS worker threads\n", num_threads);
+	// printf("Created %d DNS worker threads\n", num_threads);
 	return 0;
 }
 
@@ -888,7 +888,7 @@ static void thread_pool_destroy(struct thread_pool *pool) {
 		pthread_join(pool->workers[i], NULL);
 	}
 	
-	printf("All DNS worker threads terminated\n");
+	// printf("All DNS worker threads terminated\n");
 }
 
 static bool process_packet(struct xsk_socket_info *xsk,
@@ -897,12 +897,12 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	uint8_t *pkt = xsk_umem__get_data(xsk->umem->buffer, addr);
 
 	/* Process DNS packets */
-	printf("Processing packet\n");
+	// printf("Processing packet\n");
 	struct ethhdr *eth = (struct ethhdr *) pkt;
 	struct iphdr *ip = (struct iphdr *) (eth + 1);
 	struct udphdr *udp = (void *)ip + (ip->ihl * 4);
 
-	printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
+	// printf("Destination %d, source %d\n", ntohs(udp->dest), ntohs(udp->source));
 
 	/* Check if this is a UDP packet on port 53 (DNS) */
 	if (ntohs(eth->h_proto) != ETH_P_IP ||
@@ -925,16 +925,16 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	int name_len = extract_domain_name(dns_payload, domain_name, sizeof(domain_name));
 	
 	if (name_len <= 0) {
-		printf("Failed to extract domain name\n");
+		// printf("Failed to extract domain name\n");
 		return false;
 	}
 
-	printf("DNS Query for domain: %s (queuing for async resolution)\n", domain_name);
+	// printf("DNS Query for domain: %s (queuing for async resolution)\n", domain_name);
 
 	/* Create work item for thread pool */
 	struct dns_work_item *work_item = malloc(sizeof(struct dns_work_item));
 	if (!work_item) {
-		printf("Failed to allocate work item\n");
+		// printf("Failed to allocate work item\n");
 		return false;
 	}
 	
@@ -948,7 +948,7 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	
 	/* Submit to thread pool */
 	if (work_queue_push(&dns_thread_pool.queue, work_item) != 0) {
-		printf("Work queue full, dropping query\n");
+		// printf("Work queue full, dropping query\n");
 		free(work_item);
 		return false;
 	}
@@ -1034,7 +1034,7 @@ static uint64_t gettime(void)
 
 	res = clock_gettime(CLOCK_MONOTONIC, &t);
 	if (res < 0) {
-		fprintf(stderr, "Error with gettimeofday! (%i)\n", res);
+		// fprintf(stderr, "Error with gettimeofday! (%i)\n", res);
 		exit(EXIT_FAIL);
 	}
 	return (uint64_t) t.tv_sec * NANOSEC_PER_SEC + t.tv_nsec;
@@ -1074,9 +1074,9 @@ static void stats_print(struct stats_record *stats_rec,
 	bytes   = stats_rec->rx_bytes   - stats_prev->rx_bytes;
 	bps     = (bytes * 8) / period / 1000000;
 
-	printf(fmt, "AF_XDP RX:", stats_rec->rx_packets, pps,
-	       stats_rec->rx_bytes / 1000 , bps,
-	       period);
+	// printf(fmt, "AF_XDP RX:", stats_rec->rx_packets, pps,
+	    //    stats_rec->rx_bytes / 1000 , bps,
+	    //    period);
 
 	packets = stats_rec->tx_packets - stats_prev->tx_packets;
 	pps     = packets / period;
@@ -1084,11 +1084,11 @@ static void stats_print(struct stats_record *stats_rec,
 	bytes   = stats_rec->tx_bytes   - stats_prev->tx_bytes;
 	bps     = (bytes * 8) / period / 1000000;
 
-	printf(fmt, "       TX:", stats_rec->tx_packets, pps,
-	       stats_rec->tx_bytes / 1000 , bps,
-	       period);
+	// printf(fmt, "       TX:", stats_rec->tx_packets, pps,
+	    //    stats_rec->tx_bytes / 1000 , bps,
+	    //    period);
 
-	printf("\n");
+	// printf("\n");
 }
 
 static void *stats_poll(void *arg)
@@ -1099,7 +1099,7 @@ static void *stats_poll(void *arg)
 
 	previous_stats.timestamp = gettime();
 
-	/* Trick to pretty printf with thousands separators use %' */
+	/* Trick to pretty // printf with thousands separators use %' */
 	setlocale(LC_NUMERIC, "en_US");
 
 	while (!global_exit) {
@@ -1118,8 +1118,8 @@ static void exit_application(int signal)
 	cfg.unload_all = true;
 	err = do_unload(&cfg);
 	if (err) {
-		fprintf(stderr, "Couldn't detach XDP program on iface '%s' : (%d)\n",
-			cfg.ifname, err);
+		// fprintf(stderr, "Couldn't detach XDP program on iface '%s' : (%d)\n",
+		// 	cfg.ifname, err);
 	}
 
 	signal = signal;
@@ -1147,7 +1147,7 @@ int main(int argc, char **argv)
 
 	/* Required option */
 	if (cfg.ifindex == -1) {
-		fprintf(stderr, "ERROR: Required option --dev missing\n\n");
+		// fprintf(stderr, "ERROR: Required option --dev missing\n\n");
 		usage(argv[0], __doc__, long_options, (argc == 1));
 		return EXIT_FAIL_OPTION;
 	}
@@ -1166,15 +1166,15 @@ int main(int argc, char **argv)
 		err = libxdp_get_error(prog);
 		if (err) {
 			libxdp_strerror(err, errmsg, sizeof(errmsg));
-			fprintf(stderr, "ERR: loading program: %s\n", errmsg);
+			// fprintf(stderr, "ERR: loading program: %s\n", errmsg);
 			return err;
 		}
 
 		err = xdp_program__attach(prog, cfg.ifindex, cfg.attach_mode, 0);
 		if (err) {
 			libxdp_strerror(err, errmsg, sizeof(errmsg));
-			fprintf(stderr, "Couldn't attach XDP program on iface '%s' : %s (%d)\n",
-				cfg.ifname, errmsg, err);
+			// fprintf(stderr, "Couldn't attach XDP program on iface '%s' : %s (%d)\n",
+			// 	cfg.ifname, errmsg, err);
 			return err;
 		}
 
@@ -1182,8 +1182,8 @@ int main(int argc, char **argv)
 		map = bpf_object__find_map_by_name(xdp_program__bpf_obj(prog), "xsks_map");
 		xsk_map_fd = bpf_map__fd(map);
 		if (xsk_map_fd < 0) {
-			fprintf(stderr, "ERROR: no xsks map found: %s\n",
-				strerror(xsk_map_fd));
+			// fprintf(stderr, "ERROR: no xsks map found: %s\n",
+			// 	strerror(xsk_map_fd));
 			exit(EXIT_FAILURE);
 		}
 	}
@@ -1200,8 +1200,8 @@ int main(int argc, char **argv)
 	 * the cgroup (via sysfs, for example) instead of relying on rlimit.
 	 */
 	if (setrlimit(RLIMIT_MEMLOCK, &rlim)) {
-		fprintf(stderr, "ERROR: setrlimit(RLIMIT_MEMLOCK) \"%s\"\n",
-			strerror(errno));
+		// fprintf(stderr, "ERROR: setrlimit(RLIMIT_MEMLOCK) \"%s\"\n",
+		// 	strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
@@ -1210,30 +1210,30 @@ int main(int argc, char **argv)
 	if (posix_memalign(&packet_buffer,
 			   getpagesize(), /* PAGE_SIZE aligned */
 			   packet_buffer_size)) {
-		fprintf(stderr, "ERROR: Can't allocate buffer memory \"%s\"\n",
-			strerror(errno));
+		// fprintf(stderr, "ERROR: Can't allocate buffer memory \"%s\"\n",
+		// 	strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
 	/* Initialize shared packet_buffer for umem usage */
 	umem = configure_xsk_umem(packet_buffer, packet_buffer_size);
 	if (umem == NULL) {
-		fprintf(stderr, "ERROR: Can't create umem \"%s\"\n",
-			strerror(errno));
+		// fprintf(stderr, "ERROR: Can't create umem \"%s\"\n",
+		// 	strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
 	/* Open and configure the AF_XDP (xsk) socket */
 	xsk_socket = xsk_configure_socket(&cfg, umem);
 	if (xsk_socket == NULL) {
-		fprintf(stderr, "ERROR: Can't setup AF_XDP socket \"%s\"\n",
-			strerror(errno));
+		// fprintf(stderr, "ERROR: Can't setup AF_XDP socket \"%s\"\n",
+		// 	strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
 	/* Initialize DNS thread pool */
 	if (thread_pool_init(&dns_thread_pool, MAX_WORKER_THREADS) != 0) {
-		fprintf(stderr, "ERROR: Failed to initialize DNS thread pool\n");
+		// fprintf(stderr, "ERROR: Failed to initialize DNS thread pool\n");
 		exit(EXIT_FAILURE);
 	}
 
@@ -1241,7 +1241,7 @@ int main(int argc, char **argv)
 	rx_and_process(&cfg, xsk_socket);
 
 	/* Cleanup */
-	printf("Shutting down DNS thread pool...\n");
+	// printf("Shutting down DNS thread pool...\n");
 	thread_pool_destroy(&dns_thread_pool);
 	
 	xsk_socket__delete(xsk_socket->xsk);
