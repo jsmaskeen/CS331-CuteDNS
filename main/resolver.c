@@ -186,27 +186,6 @@ char *cache_lookup_exact(const char *domain)
     return NULL;
 }
 
-char *cache_lookup_suffix(const char *domain)
-{
-    if (!domain || domain[0] == '\0') return NULL;
-
-    char temp[256];
-    strncpy(temp, domain, sizeof(temp)-1);
-    temp[sizeof(temp)-1] = '\0';
-
-    // Try full domain first, then progressively shorter suffixes
-    while (1) {
-        char *found = cache_lookup_exact(temp);
-        if (found) return found; // caller frees
-
-        char *dot = strchr(temp, '.');
-        if (!dot) break;
-        // Move to next suffix by removing leftmost label
-        memmove(temp, dot + 1, strlen(dot + 1) + 1);
-    }
-
-    return NULL;
-}
 
 #define DNS_PORT 53
 #define BUFFER_SIZE 512
@@ -537,21 +516,6 @@ char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired)
         return cached;
     }
 
-    char *suffix_ip = cache_lookup_suffix(domain_name);
-    if (suffix_ip) {
-        if (strcmp(suffix_ip, nxdomain_signal) == 0) {
-            // If a parent domain is NXDOMAIN, subdomains are too
-            return strdup(nxdomain_signal); 
-        }
-        printf("Using cached suffix for %s: start from %s\n", domain_name, suffix_ip);
-        char *result = resolve_dns_recursive(tx_id, domain_name, suffix_ip, rec_desired, 0);
-        free(suffix_ip);
-        if (result != NULL) {
-            cache_store(domain_name, result);
-            return result;
-        }
-        printf("Fallback: resolution via cached suffix failed; trying roots\n");
-    }
 
     printf("Starting resolution for %s from root servers...\n", domain_name);
     for (int i = 0; ROOT_NAME_SERVERS[i] != NULL; i++)

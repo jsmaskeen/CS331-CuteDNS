@@ -83,31 +83,6 @@ char *cache_lookup_exact(const char *domain)
     return ret;
 }
 
-char *cache_lookup_suffix(const char *domain)
-{
-    if (!domain || domain[0] == '\0') return NULL;
-
-    // Work on a local copy to peel labels from left
-    char temp[256];
-    strncpy(temp, domain, sizeof(temp)-1);
-    temp[sizeof(temp)-1] = '\0';
-
-    // Try full domain first, then progressively shorter suffixes
-    while (1) {
-        char *found = cache_lookup_exact(temp);
-        if (found) return found; // caller frees
-
-        // Move to next suffix: remove leftmost label
-        char *dot = strchr(temp, '.');
-        if (!dot) break; // no more labels, we've reached single label
-        // skip the dot
-        memmove(temp, dot + 1, strlen(dot + 1) + 1);
-    }
-
-    // Optionally try empty string for root, but your hash won't store "."
-    return NULL;
-}
-
 #define DNS_PORT 53
 #define BUFFER_SIZE 512
 #define QUERY_TIMEOUT_SEC 3
@@ -488,30 +463,6 @@ char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired)
         return cached; // caller will free
     }
 
-    char *suffix_ip = cache_lookup_suffix(domain_name);
-    if (suffix_ip) {
-        // If suffix maps to NXDOMAIN sentinel, return NXDOMAIN
-        if (strcmp(suffix_ip, nxdomain_signal) == 0) {
-            free(suffix_ip);
-            return nxdomain_signal;
-        }
-        printf("Using cached suffix for %s: start from %s\n", domain_name, suffix_ip);
-        // Start recursive resolution from the cached NS IP
-        char *result = resolve_dns_recursive(tx_id, domain_name, suffix_ip, rec_desired, 0);
-        free(suffix_ip);
-        if (result != NULL) {
-            // If result is a real IP (not NXDOMAIN) cache the final A result
-            if (result != nxdomain_signal) {
-                cache_store(domain_name, result);
-            } else {
-                // Cache negative result
-                cache_store(domain_name, nxdomain_signal);
-            }
-            return result;
-        }
-        // If resolve via cached suffix failed, fall back to trying roots below
-        printf("Fallback: resolution via cached suffix failed; trying roots\n");
-    }
 
     printf("Starting resolution for %s from root servers...\n", domain_name);
 
