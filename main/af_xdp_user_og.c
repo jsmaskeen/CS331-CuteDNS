@@ -35,7 +35,7 @@
 #define FRAME_SIZE         XSK_UMEM__DEFAULT_FRAME_SIZE
 #define RX_BATCH_SIZE      64
 #define INVALID_UMEM_FRAME UINT64_MAX
-#define MAX_WORKER_THREADS 10
+#define MAX_WORKER_THREADS 4
 #define MAX_PENDING_QUERIES 100
 
 // extern char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired);
