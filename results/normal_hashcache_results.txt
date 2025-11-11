@@ -1,0 +1,14 @@
+Statistics:
+
+  Queries sent:         214
+  Queries completed:    190 (88.79%)
+  Queries lost:         24 (11.21%)
+
+  Response codes:       NOERROR 168 (88.42%), NXDOMAIN 22 (11.58%)
+  Average packet size:  request 32, response 47
+  Run time (s):         62.913773
+  Queries per second:   3.020006
+
+  Average Latency (s):  1.368183 (min 0.000157, max 13.039952)
+  Latency StdDev (s):   2.231277
+

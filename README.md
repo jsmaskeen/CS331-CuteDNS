@@ -2,6 +2,11 @@
 
 
 ## How to run ?
+0. To run all tests, run these commands on the host terminal:
+```sh
+  chmod +x runtests.sh
+  ./runtests
+```
 
 1. Build:
 
@@ -40,8 +45,80 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 
 10. Comparing with no XDP. Run `gcc server.c -o server -Wall`. Run `./server`.
 
+11. On host, run `dnsperf -s 172.17.0.2 -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v`
+
+## Statistics:
+
+### Statistics for AFXDP-LURU cache
+``` 
+Statistics:
+
+  Queries sent:         179
+  Queries completed:    143 (79.89%)
+  Queries lost:         36 (20.11%)
+
+  Response codes:       NOERROR 122 (85.31%), NXDOMAIN 21 (14.69%)
+  Average packet size:  request 32, response 46
+  Run time (s):         71.014306
+  Queries per second:   2.013679
+
+  Average Latency (s):  1.111724 (min 0.000024, max 11.297624)
+  Latency StdDev (s):   1.775918
+```
+
+### Statistics for Normal-LURU cache
+```
+Statistics:
+
+  Queries sent:         220
+  Queries completed:    194 (88.18%)
+  Queries lost:         26 (11.82%)
+
+  Response codes:       NOERROR 170 (87.63%), SERVFAIL 3 (1.55%), NXDOMAIN 21 (10.82%)
+  Average packet size:  request 32, response 46
+  Run time (s):         68.148422
+  Queries per second:   2.846728
+
+  Average Latency (s):  1.540406 (min 0.000074, max 14.973999)
+  Latency StdDev (s):   2.794361
+```
+
+
+### Statistics for AFXDP-Hashcache
+```
+Statistics:
+
+  Queries sent:         195
+  Queries completed:    159 (81.54%)
+  Queries lost:         36 (18.46%)
+
+  Response codes:       NOERROR 135 (84.91%), SERVFAIL 2 (1.26%), NXDOMAIN 22 (13.84%)
+  Average packet size:  request 32, response 46
+  Run time (s):         69.628951
+  Queries per second:   2.283533
+
+  Average Latency (s):  0.853540 (min 0.000019, max 14.955284)
+  Latency StdDev (s):   1.797974
+```
+
+### Statistics for Normal-Hashcache
+```
+Statistics:
+
+  Queries sent:         214
+  Queries completed:    190 (88.79%)
+  Queries lost:         24 (11.21%)
+
+  Response codes:       NOERROR 168 (88.42%), NXDOMAIN 22 (11.58%)
+  Average packet size:  request 32, response 47
+  Run time (s):         62.913773
+  Queries per second:   3.020006
+
+  Average Latency (s):  1.368183 (min 0.000157, max 13.039952)
+  Latency StdDev (s):   2.231277
+```
+## Extras
 ---
-???
 ufw allow proto udp from any to any
 ufw allow out proto udp from any to any
 
@@ -83,80 +160,6 @@ Statistics:
   Average Latency (s):  2.183755 (min 0.262075, max 14.362887)
   Latency StdDev (s):   1.771998
 ```
-
-``` Statistics for AFXDP-LURU cache
-Statistics:
-
-  Queries sent:         311
-  Queries completed:    245 (78.78%)
-  Queries lost:         66 (21.22%)
-
-  Response codes:       NOERROR 212 (86.53%), SERVFAIL 12 (4.90%), NXDOMAIN 21 (8.57%)
-  Average packet size:  request 32, response 46
-  Run time (s):         127.354321
-  Queries per second:   1.923767
-
-  Average Latency (s):  1.024630 (min 0.000035, max 14.965291)
-  Latency StdDev (s):   2.987359
-
-```
-
-```Statistics for Normal-LURU cache
-Statistics:
-
-  Queries sent:         411
-  Queries completed:    368 (89.54%)
-  Queries lost:         43 (10.46%)
-
-  Response codes:       NOERROR 340 (92.39%), SERVFAIL 7 (1.90%), NXDOMAIN 21 (5.71%)
-  Average packet size:  request 32, response 47
-  Run time (s):         129.322242
-  Queries per second:   2.845605
-
-  Average Latency (s):  1.677011 (min 0.000215, max 14.911540)
-  Latency StdDev (s):   3.363503
-```
-
-```Statistics for AFXDP-Hashcache
-Statistics:
-
-  Queries sent:         315
-  Queries completed:    242 (76.83%)
-  Queries lost:         73 (23.17%)
-
-  Response codes:       NOERROR 213 (88.02%), SERVFAIL 6 (2.48%), NXDOMAIN 23 (9.50%)
-  Average packet size:  request 32, response 46
-  Run time (s):         131.446666
-  Queries per second:   1.841051
-
-  Average Latency (s):  0.790755 (min 0.000026, max 14.935616)
-  Latency StdDev (s):   2.276513
-
-```
-
-```Statistics for Normal-Hashcache
-Statistics:
-
-  Queries sent:         412
-  Queries completed:    375 (91.02%)
-  Queries lost:         37 (8.98%)
-
-  Response codes:       NOERROR 344 (91.73%), SERVFAIL 7 (1.87%), NXDOMAIN 24 (6.40%)
-  Average packet size:  request 32, response 47
-  Run time (s):         128.723755
-  Queries per second:   2.913215
-
-  Average Latency (s):  1.852676 (min 0.000222, max 14.980357)
-  Latency StdDev (s):   3.436018
-```
-
-```Statistics for AFXDP-nocache
-```
-
-```Statistics for Normal-nocache
-```
-
-
 
 
 ---
