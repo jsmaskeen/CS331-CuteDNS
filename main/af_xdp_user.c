@@ -48,6 +48,7 @@ struct dns_work_item {
 	struct xsk_socket_info *xsk;
 	char domain_name[256];
 	uint16_t dns_id;
+	int recursion_desired;
 	struct dns_work_item *next;
 };
 
@@ -780,7 +781,8 @@ static void *dns_worker_thread(void *arg) {
 		
 		/* Perform DNS resolution */
 		uint16_t tx_id = rand() & 0xFFFF;
-		char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		// char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		char *resolved_ip = resolve_dns(tx_id, item->domain_name, item->recursion_desired);
 		
 		uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
 		uint32_t new_len;
@@ -929,6 +931,8 @@ static bool process_packet(struct xsk_socket_info *xsk,
 		return false;
 	}
 
+	int recursion_desired = (ntohs(dns->flags) & 0x0100) ? 1 : 0;
+
 	// printf("DNS Query for domain: %s (queuing for async resolution)\n", domain_name);
 
 	/* Create work item for thread pool */
@@ -945,6 +949,7 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	work_item->xsk = xsk;
 	strcpy(work_item->domain_name, domain_name);
 	work_item->dns_id = ntohs(dns->id);
+	work_item->recursion_desired = recursion_desired;
 	
 	/* Submit to thread pool */
 	if (work_queue_push(&dns_thread_pool.queue, work_item) != 0) {

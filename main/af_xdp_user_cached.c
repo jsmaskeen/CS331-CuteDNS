@@ -48,6 +48,7 @@ struct dns_work_item {
 	struct xsk_socket_info *xsk;
 	char domain_name[256];
 	uint16_t dns_id;
+	int recursion_desired;
 	struct dns_work_item *next;
 };
 
@@ -379,7 +380,7 @@ bool craft_response(uint8_t *pkt, uint8_t *tmp_mac, __be32 *tmp_ip, uint32_t *ne
 	struct dnshdr *dns = (struct dnshdr *)((void *)udp + sizeof(*udp));
 
 	// printf("DNS packet: ID=0x%04x Flags=0x%04x Questions=%d Answers=%d\n",
-	// 	   ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
+		//    ntohs(dns->id), ntohs(dns->flags), ntohs(dns->qdcount), ntohs(dns->ancount));
 
 	/* Only respond to DNS queries (not responses) */
 	if (ntohs(dns->flags) & 0x8000) {
@@ -780,7 +781,8 @@ static void *dns_worker_thread(void *arg) {
 		
 		/* Perform DNS resolution */
 		uint16_t tx_id = rand() & 0xFFFF;
-		char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		// char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		char *resolved_ip = resolve_dns(tx_id, item->domain_name, item->recursion_desired);
 		
 		uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
 		uint32_t new_len;
@@ -929,6 +931,8 @@ static bool process_packet(struct xsk_socket_info *xsk,
 		return false;
 	}
 
+	int recursion_desired = (ntohs(dns->flags) & 0x0100) ? 1 : 0;
+
 	// printf("DNS Query for domain: %s (queuing for async resolution)\n", domain_name);
 
 	/* Create work item for thread pool */
@@ -945,6 +949,7 @@ static bool process_packet(struct xsk_socket_info *xsk,
 	work_item->xsk = xsk;
 	strcpy(work_item->domain_name, domain_name);
 	work_item->dns_id = ntohs(dns->id);
+	work_item->recursion_desired = recursion_desired;
 	
 	/* Submit to thread pool */
 	if (work_queue_push(&dns_thread_pool.queue, work_item) != 0) {
@@ -1075,8 +1080,8 @@ static void stats_print(struct stats_record *stats_rec,
 	bps     = (bytes * 8) / period / 1000000;
 
 	// printf(fmt, "AF_XDP RX:", stats_rec->rx_packets, pps,
-	//        stats_rec->rx_bytes / 1000 , bps,
-	//        period);
+	    //    stats_rec->rx_bytes / 1000 , bps,
+	    //    period);
 
 	packets = stats_rec->tx_packets - stats_prev->tx_packets;
 	pps     = packets / period;
@@ -1085,8 +1090,8 @@ static void stats_print(struct stats_record *stats_rec,
 	bps     = (bytes * 8) / period / 1000000;
 
 	// printf(fmt, "       TX:", stats_rec->tx_packets, pps,
-	//        stats_rec->tx_bytes / 1000 , bps,
-	//        period);
+	    //    stats_rec->tx_bytes / 1000 , bps,
+	    //    period);
 
 	// printf("\n");
 }
@@ -1099,7 +1104,7 @@ static void *stats_poll(void *arg)
 
 	previous_stats.timestamp = gettime();
 
-	/* Trick to pretty printf with thousands separators use %' */
+	/* Trick to pretty // printf with thousands separators use %' */
 	setlocale(LC_NUMERIC, "en_US");
 
 	while (!global_exit) {
@@ -1119,7 +1124,7 @@ static void exit_application(int signal)
 	err = do_unload(&cfg);
 	if (err) {
 		// fprintf(stderr, "Couldn't detach XDP program on iface '%s' : (%d)\n",
-			// cfg.ifname, err);
+		// 	cfg.ifname, err);
 	}
 
 	signal = signal;
@@ -1174,7 +1179,7 @@ int main(int argc, char **argv)
 		if (err) {
 			libxdp_strerror(err, errmsg, sizeof(errmsg));
 			// fprintf(stderr, "Couldn't attach XDP program on iface '%s' : %s (%d)\n",
-				// cfg.ifname, errmsg, err);
+			// 	cfg.ifname, errmsg, err);
 			return err;
 		}
 
