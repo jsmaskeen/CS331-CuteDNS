@@ -1,5 +1,9 @@
 # DNS Resolver using AF-XDP
 
+## Report: [`G21_31_DNS Resolver using AF_XDP Report.pdf`](./DNS%20Resolver%20using%20AF_XDP%20Sockets%20Report.pdf)
+
+## Presentation: [`G21_31_DNS Resolver using AF_XDP PPT.pdf`](./G21_31_DNS%20Resolver%20using%20AF_XDP%20PPT.pdf)
+
 ## Replicating Results
 
 To run all tests, run these commands on the host terminal:
@@ -39,21 +43,15 @@ docker run --rm -it --name=plswork  -p 3000:53/udp --privileged --ulimit memlock
 docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 ```
 
-4. Run `ping ipaddr -c 10` (outside docker)
+4. In docker bash, run, `./af_xdp_user -d eth0 --filename ./af_xdp_kern.o`
 
-5. In docker bash, run, `./af_xdp_user -d eth0 --filename ./af_xdp_kern.o`
+5. Do `dig` and compare.
 
-6. `ping ipaddr -c 10` (outside docker)
+6. Sanity check. While Step 5 runs, launch a new docker terminal, `docker exec -it plswork /bin/bash`, and write `xdp-loader status`.
 
-7. Compare!
+7. See that xdp mode is native! (means zero copy works)
 
-8. Sanity check. While Step 5 runs, launch a new docker terminal, `docker exec -it plswork /bin/bash`, and write `xdp-loader status`.
+8. Comparing with no XDP. Run `gcc server.c -o server -Wall`. Run `./server`.
 
-9. See that xdp mode is native! (means zero copy works)
-
-10. Comparing with no XDP. Run `gcc server.c -o server -Wall`. Run `./server`.
-
-
-
-11. On host, run `dnsperf -s {docker_container_ip} -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v`
+9. On host, run `dnsperf -s {docker_container_ip} -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v`
 Here, replace docker_container_ip either with something returns
