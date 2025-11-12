@@ -1,14 +1,25 @@
 Statistics:
 
-  Queries sent:         220
-  Queries completed:    194 (88.18%)
-  Queries lost:         26 (11.82%)
+  Queries sent:         222
+  Queries completed:    203 (91.44%)
+  Queries lost:         19 (8.56%)
 
-  Response codes:       NOERROR 170 (87.63%), SERVFAIL 3 (1.55%), NXDOMAIN 21 (10.82%)
+  Response codes:       NOERROR 174 (85.71%), SERVFAIL 8 (3.94%), NXDOMAIN 21 (10.34%)
   Average packet size:  request 32, response 46
-  Run time (s):         68.148422
-  Queries per second:   2.846728
+  Run time (s):         69.553574
+  Queries per second:   2.918613
 
-  Average Latency (s):  1.540406 (min 0.000074, max 14.973999)
-  Latency StdDev (s):   2.794361
+  Average Latency (s):  1.756247 (min 0.000027, max 14.532622)
+  Latency StdDev (s):   3.626685
 
+
+----- PERF METRICS -----
+
+ Performance counter stats for process id '1':
+
+         447904942      cycles                                                      
+          91201504      instructions              #    0.20  insn per cycle         
+
+      69.951015804 seconds time elapsed
+
+Cycles per Query: 2206428

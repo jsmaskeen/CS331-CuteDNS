@@ -4,8 +4,8 @@
 ## How to run ?
 0. To run all tests, run these commands on the host terminal:
 ```sh
-  chmod +x runtests.sh
-  ./runtests
+  chmod +x run_tests.sh
+  ./run_tests
 ```
 
 1. Build:
