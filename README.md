@@ -193,3 +193,4 @@ docker run --rm -it --privileged --network=host testing
 
 docker run --rm -it --privileged -p 1053:53/udp testing
 
+dnsperf -s 127.0.0.0 -p 3000 -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v

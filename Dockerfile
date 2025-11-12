@@ -48,6 +48,7 @@ RUN PERF_PATH=$(find /usr/lib/linux-tools -name perf | head -n 1) && \
 
 WORKDIR /src/main
 RUN gcc -o server server.c
+RUN gcc -o server_cached server_cached.c
 # CMD ["./af_xdp_user", "-d", "eth0", "--filename", "./af_xdp_kern.o"]
 
 

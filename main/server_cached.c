@@ -10,7 +10,7 @@
 
 #include "resolver_cached.c"
 
-#define MAX_WORKER_THREADS 10
+#define MAX_WORKER_THREADS 4
 #define MAX_PENDING_REQUESTS 100
 
 struct ThreadArgs
