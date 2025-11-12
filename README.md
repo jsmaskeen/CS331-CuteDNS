@@ -53,4 +53,7 @@ docker inspect -f '{{.NetworkSettings.IPAddress}}' plswork
 
 10. Comparing with no XDP. Run `gcc server.c -o server -Wall`. Run `./server`.
 
-11. On host, run `dnsperf -s 172.17.0.2 -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v`
+
+
+11. On host, run `dnsperf -s {docker_container_ip} -d tmp.txt -c 3 -l 60 -q 10 -t 15 -v`
+Here, replace docker_container_ip either with something returns
