@@ -65,10 +65,15 @@ echo -e "\nBuilding Docker image..."
 docker build -t cutedns .
 echo "Build complete!"
 
+# Create results directory
+TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
+RESULTS_DIR="results_single_core/$TIMESTAMP"
+mkdir -p "$RESULTS_DIR"
+
 # Run tests
-run_test "./af_xdp_user -d eth0 --filename ./af_xdp_kern.o" "results_single_core/xdp_luru_results.txt"
-run_test "gcc server.c -o server -Wall && ./server" "results_single_core/normal_luru_results.txt"
-run_test "./af_xdp_user_cached -d eth0 --filename ./af_xdp_kern.o" "results_single_core/xdp_hashcache_results.txt"
-run_test "gcc server_cached.c -o server_cached -Wall && ./server_cached" "results_single_core/normal_hashcache_results.txt"
+run_test "./af_xdp_user -d eth0 --filename ./af_xdp_kern.o" "$RESULTS_DIR/xdp_luru_results.txt"
+run_test "gcc server.c -o server -Wall && ./server" "$RESULTS_DIR/normal_luru_results.txt"
+run_test "./af_xdp_user_cached -d eth0 --filename ./af_xdp_kern.o" "$RESULTS_DIR/xdp_hashcache_results.txt"
+run_test "gcc server_cached.c -o server_cached -Wall && ./server_cached" "$RESULTS_DIR/normal_hashcache_results.txt"
 
 echo -e "\nAll tests completed!"

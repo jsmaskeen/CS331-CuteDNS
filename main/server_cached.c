@@ -10,7 +10,7 @@
 
 #include "resolver_cached.c"
 
-#define MAX_WORKER_THREADS 4
+#define MAX_WORKER_THREADS 10
 #define MAX_PENDING_REQUESTS 100
 
 struct ThreadArgs
@@ -103,7 +103,9 @@ void *handle_request(void *arg)
 
     uint16_t client_tx_id = ntohs(req_header->id);
     uint16_t client_flags = ntohs(req_header->flags);
-    int rec_desired = (client_flags & 0x0100) ? 1 : 0;
+    // int rec_desired = (client_flags & 0x0100) ? 1 : 0;
+    int rec_desired = 0;
+
 
     if (ntohs(req_header->qdcount) != 1 || (client_flags & 0x8000))
     {

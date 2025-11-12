@@ -35,7 +35,7 @@
 #define FRAME_SIZE         XSK_UMEM__DEFAULT_FRAME_SIZE
 #define RX_BATCH_SIZE      64
 #define INVALID_UMEM_FRAME UINT64_MAX
-#define MAX_WORKER_THREADS 4
+#define MAX_WORKER_THREADS 10
 #define MAX_PENDING_QUERIES 100
 
 // extern char *resolve_dns(uint16_t tx_id, const char *domain_name, int rec_desired);
@@ -781,8 +781,8 @@ static void *dns_worker_thread(void *arg) {
 		
 		/* Perform DNS resolution */
 		uint16_t tx_id = rand() & 0xFFFF;
-		// char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
-		char *resolved_ip = resolve_dns(tx_id, item->domain_name, item->recursion_desired);
+		char *resolved_ip = resolve_dns(tx_id, item->domain_name, 0);
+		// char *resolved_ip = resolve_dns(tx_id, item->domain_name, item->recursion_desired);
 		
 		uint8_t *original_pkt = xsk_umem__get_data(item->xsk->umem->buffer, item->addr);
 		uint32_t new_len;
